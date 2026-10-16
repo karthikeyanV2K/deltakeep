@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.err
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Model checkpoints (1.1GB each - never commit)
+*.pt
+*.safetensors
+*.gguf
+
+# Data artifacts (built by data/build_real.py)
+data/mmap/
+data/raw/
+*.bin
+
+# Logs
+logs/
+train/logs/
+eval/logs/
+night.log
+*.log
+
+# OS
+Thumbs.db
+.DS_Store

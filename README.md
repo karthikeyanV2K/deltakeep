@@ -1,0 +1,93 @@
+# DELTAKEEP — Selective-Retention Hybrid LM
+
+**96M-param language model with O(1) inference state: streams 1M tokens in 0.72GB on a 6GB laptop
+GPU, where the equal-size SDPA transformer OOMs at 52k.** Gated delta-rule retention (input-dependent
+decay, chunkwise-parallel training) interleaved with sliding-window SDPA attention for exact recall.
+Built and verified end-to-end on one RTX 3050 6GB.
+
+```
+FAIR FIGHT — equal 100M tokens, both 3050 steps, 96.1M vs 95.4M params
+  quality (10k held-out ppl):  transformer 3.3  vs  DELTAKEEP 3.6   (transformer +8%)
+  stream 1M tokens:            DELTAKEEP 0.08 KB/tok, flat, SURVIVED
+                               transformer OOM @ 52,224 tokens     (19x reach)
+  decode latency:              62.4 vs 64.3 tok/s (parity)
+```
+
+## Architecture
+
+```
+text → ByteLevel BPE 32k (u16) → embed 768 (tied head)
+  → 9x SELECTIVE RETENTION (gated delta rule):
+        S_t = a_t·S_{t-1} + b_t·k_t⊗v_t      (write: outer product)
+        out_t = q_t·S_t                       (read)
+        a_t = γ_h·sigmoid(gate(x_t))  input-dependent decay  [the "selective"]
+        train: chunkwise-parallel C=128 | infer: O(1) step, state 12×64×64 fp32
+     3x LOCAL ATTENTION w=512 + RoPE (blocks 3,7,11) — exact recall
+  → RMSNorm → tied head → 32k logits
+```
+
+## Design decisions (drawback-audit fixes baked in)
+
+1. Premise reframed: sell O(1) infer + long-context, not train-OOM (SDPA already solves that)
+2. Hybrid core: every 4th block = sliding-window-512 SDPA (fixes fixed-state recall weakness)
+3. Held-out carved OUT of the train stream (no leak), same data/tokenizer both models
+4. 7-gate numerical validator before training (chunk-vs-step drift, mem-scaling, learn gate)
+5. Checkpoint @500 + auto-resume retry loops (survives crash/thermal/Windows sleep)
+6. fp32 state math inside bf16 autocast (kills ULP-cascade drift)
+7. Subprocess-isolated stream probe (WDDM OOM poisons CUDA context)
+
+## Status
+
+- Stage 1 v1 (100M tokens, TinyStories+Python): DONE, fight verdict recorded
+- Stage 2 (domain LoRA + pytest self-loop, NF4/Q4 export, infer server): specs only
+- v2 levers: shard shuffle, 1.2B tokens, MTP ablation, chunk-kernel speedup, fast prefill
+
+## Layout
+
+```
+X:\Ai\
+  data\              # Stage 0: u16 ids + dedup + mmap (CPU 16GB)
+  model\             # hybrid retention + 2x local-attn, 148M
+  train\             # Q1 BF16/FP8, ckpt@500, resume, MTP ablate
+  eval\              # fixed 10k held-out + SDPA transformer baseline
+  domain\            # code-only LoRA + pytest gate + 5% replay
+  quant\             # NF4 + Q4 floor (no Q2 ship)
+  infer\             # hand-rolled (no llama.cpp, custom arch)
+```
+
+## First milestone (1 week)
+
+100M-token TinyStories run + SDPA-transformer fair fight.
+THEN decide if 4-day v2 run worth it.
+
+## Run order
+
+1. data\build_real.py   # ByteLevel BPE + u16 pack + EOS + held-out carve (F3 fixed)
+                        # v1:  py -3.13 ... --max-tokens 100000000
+                        # smoke: py -3.13 ... --max-tokens 300000 --skip-stories
+2. model\check_real.py  # GATE v2: 7 real tests. GO TRAIN = 7/7 PASS (verified live)
+3. train\loop.py        # py -3.13 ... --steps N  (cosine, val@200, ckpt@500, resume)
+                        # honest speed: ~4,677 tok/s @ b2 seq1024, peak 4.7GB
+4. train\monitor.py     # watches logs\train.log + ckpts + nvidia-smi
+5. eval\baseline.py    # SDPA baseline 95.4M (parity +-1%), same recipe: py -3.13 ... --steps 3050
+6. eval\fight.py       # py -3.13 X:/Ai/eval/fight.py --quick | full = 1M stream + 256 gen
+7. domain\code.py      # LoRA rank16, pytest gate only (code TODO)
+8. quant\ship.py       # NF4 + Q4_K_M floor (export TODO)
+
+## Verified live (py -3.13, torch 2.7.0.dev cu124, RTX 3050 6GB)
+
+- 96.1M params (tied head), 9 retention (delta-rule chunk128) + 3 RoPE local-attn w512
+- GATE 7/7: fp32 drift 0.000051 | bf16 drift 0.000045 | cross-window 0.000121
+  mem slope 34.8KB/tok (no global TxT) | state |S|=4.79 bounded
+  cycle task 10.51 -> 0.01 (learns) | 4,420-4,677 tok/s fwd+bwd
+- data: ByteLevel BPE 32k, 290,360 train + 10,000 eval disjoint, [EOS] per doc
+- train loop: 160 micros / 10 opt steps (accum bug found+fixed), ckpt+resume proven
+- FIGHT FINAL (equal 100M tokens, both 3050 steps, 96M-class):
+  M1 ppl: baseline 3.3 vs hybrid 3.6 (baseline +8% quality)
+  M2 stream 1M: hybrid 0.08 KB/tok FLAT peak 0.72GB SURVIVED
+                baseline OOM @ 52,224 tok (KV explosion) = 19x less reach
+  M3 decode: 62.4 vs 64.3 tok/s (parity); hybrid prefill slow (Python loop, TODO)
+  M4 recall: no signal at this scale (needle probe needs recall-trained data)
+  VERDICT: KEEP TRAINING / FIX — matrix wins quality/token; retention wins
+  long-context economics (19x reach on 6GB). v2 levers: shard shuffle, 1.2B
+  tokens, MTP ablate, faster chunk kernel (train 4.7k vs 9.0k tok/s).
