@@ -6,7 +6,7 @@ Offline-safe: python stdlib encoded FIRST (no download), TinyStories optional (n
 Run:  py -3.13 X:/Ai/data/build_real.py --max-tokens 100000000
       py -3.13 X:/Ai/data/build_real.py --max-tokens 300000 --skip-stories   (fast smoke)
 """
-import argparse, hashlib, sys
+import argparse, hashlib, sys, time
 from pathlib import Path
 import numpy as np
 
@@ -135,6 +135,10 @@ def main():
     ap.add_argument("--max-tokens", type=int, default=100_000_000)
     ap.add_argument("--skip-stories", action="store_true")
     ap.add_argument("--retrain-tok", action="store_true")
+    ap.add_argument("--no-shuffle", action="store_true",
+                    help="keep python-first order (v1 behavior)")
+    ap.add_argument("--seed", type=int, default=13)
+    ap.add_argument("--stories-max", type=int, default=420_000)
     a = ap.parse_args()
 
     py_docs = collect_python()
@@ -152,24 +156,36 @@ def main():
         tok = train_tokenizer(sample)
 
     print(f"[3/4] encoding to {TRAIN_BIN.name} (target {a.max_tokens:,} tokens)...")
+    docs = list(python_windows(py_docs))
+    if not a.skip_stories:
+        t0s = time.time()
+        docs.extend(t for t in stories_iter(max_stories=a.stories_max))
+        print(f"  stories materialized: {len(docs)} total docs in memory "
+              f"({time.time() - t0s:.0f}s)")
+    if a.no_shuffle:
+        print("  order: python-first (v1)")
+    else:
+        import random
+        random.Random(a.seed).shuffle(docs)
+        print(f"  SHUFFLED {len(docs)} docs (seed {a.seed}) - interleaved python+stories")
     pack = Packer(TRAIN_BIN, tok)
-    for w in python_windows(py_docs):
+    for w in docs:
         if pack.n_tok >= a.max_tokens:
             break
         pack.add(w)
-    print(f"  python: {pack.n_docs} docs, {pack.n_tok:,} tokens")
+    print(f"  encoded: {pack.n_docs} docs, {pack.n_tok:,} tokens")
     if not a.skip_stories and pack.n_tok < a.max_tokens:
         t0 = pack.n_tok
         for txt in stories_iter():
             if pack.n_tok >= a.max_tokens:
                 break
             pack.add(txt)
-        print(f"  stories: +{pack.n_tok - t0:,} tokens (total {pack.n_tok:,})")
+        print(f"  top-up: +{pack.n_tok - t0:,} tokens (total {pack.n_tok:,})")
     pack.close()
     size_mb = TRAIN_BIN.stat().st_size / 1e6
     print(f"  wrote {size_mb:.1f} MB u16")
     carve_held_out()
-    print("DONE. Next: py -3.13 X:/Ai/train/loop.py --steps 1000")
+    print("DONE. Next: py -3.13 X:/Ai/train/loop.py --steps 3050")
 
 
 if __name__ == "__main__":

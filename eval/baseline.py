@@ -14,6 +14,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from retention import RMSNorm
+import thermal
+from thermal import Pacer
+pacer = Pacer()
 from model import rope_cache, apply_rope
 from dataset import (MmapBatch, EvalStream, LR, LR_MIN, SEQ, BATCH, GRAD_ACCUM,
                      CLIP, CKPT_EVERY, VAL_EVERY, DEVICE, VOCAB_SIZE)
@@ -170,6 +173,7 @@ def train(max_steps=1000, smoke=False, batch=0):
             opt.zero_grad()
             accum = 0
             step += 1
+            pacer.rest(log=log)
             if step % 10 == 0:
                 if DEVICE == "cuda":
                     torch.cuda.synchronize()
@@ -199,4 +203,5 @@ if __name__ == "__main__":
     ap.add_argument("--batch", type=int, default=0)
     a = ap.parse_args()
     train(max_steps=a.steps, smoke=a.smoke, batch=a.batch)
+
 

@@ -38,9 +38,16 @@ text → ByteLevel BPE 32k (u16) → embed 768 (tied head)
 
 ## Status
 
-- Stage 1 v1 (100M tokens, TinyStories+Python): DONE, fight verdict recorded
+- Stage 1 v1 (100M tokens, ordered python-first): DONE, fight verdict recorded
+- Stage 1 v2-SHUFFLE (100M tokens, seeded shuffle, thermal-paced 78-86C): DONE
+  - M1 ppl: baseline 4.5 vs hybrid 5.7 (baseline +15% on mixed-shuffled eval;
+    gap widened vs v1's 8% on ordered data — domain-switching costs fixed-state more)
+  - M2 stream 1M: hybrid 0.08 KB/tok flat SURVIVED | baseline OOM @ 51,200 tok (reproduced)
+  - M3 decode: 58.1 vs 63.7 tok/s (91%, OK) | M4 recall: no signal at this scale
+  - thermal pacer: adaptive 0-3s micro-idles/step, no more 87C sustained burn
 - Stage 2 (domain LoRA + pytest self-loop, NF4/Q4 export, infer server): specs only
-- v2 levers: shard shuffle, 1.2B tokens, MTP ablation, chunk-kernel speedup, fast prefill
+- v2 levers: 1.2B tokens, MTP ablation, chunk-kernel speedup, fast prefill,
+  more local-attn layers (domain-switch mitigation)
 
 ## Layout
 

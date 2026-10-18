@@ -14,6 +14,8 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 from model import DeltaKeepHybrid, VOCAB
+import thermal
+from thermal import Pacer
 from dataset import (MmapBatch, EvalStream, CKPT_DIR, CKPT_EVERY, VAL_EVERY,
                      LR, LR_MIN, SEQ, BATCH, CLIP, DEVICE)
 
@@ -70,9 +72,12 @@ def val_loss(model):
     return tot / n if n else None
 
 
-def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0):
+def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0,
+          tmax=None, tresume=None):
     assert torch.cuda.is_available() or smoke, "need CUDA (run with py -3.13) or --smoke"
     torch.backends.cudnn.benchmark = True
+    pacer = Pacer(target=(tmax if tmax is not None else 78.0))
+    tresume = tresume if tresume is not None else thermal.THERM_RESUME
     batch = batch or BATCH
     accum_n = 32768 // (batch * SEQ)
     assert accum_n * batch * SEQ == 32768, "eff batch must stay 32768 tokens"
@@ -113,6 +118,9 @@ def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0)
             opt.zero_grad()
             accum = 0
             step += 1
+            pacer.rest(log=log)
+            if pacer.pace >= 0.4 and step % 50 == 0:
+                log(f"  PACE {pacer.pace * 1000:.0f}ms/step (target {pacer.target:.0f}C)")
             if step % 10 == 0:
                 if DEVICE == "cuda":
                     torch.cuda.synchronize()          # honest wall-clock, kills async-queue illusion
@@ -146,6 +154,10 @@ if __name__ == "__main__":
     ap.add_argument("--ckpt-on", action="store_true", help="grad checkpointing (v2 long runs)")
     ap.add_argument("--optim8bit", action="store_true", help="bnb AdamW8bit (v2 long runs)")
     ap.add_argument("--batch", type=int, default=0, help="override batch (accum auto-tuned, eff=32768)")
+    ap.add_argument("--tmax", type=float, default=None, help="thermal pause threshold C (default 83)")
+    ap.add_argument("--tresume", type=float, default=None, help="thermal resume threshold C (default 74)")
     a = ap.parse_args()
-    train(max_steps=a.steps, smoke=a.smoke, use_ckpt=a.ckpt_on, optim8bit=a.optim8bit, batch=a.batch)
+    train(max_steps=a.steps, smoke=a.smoke, use_ckpt=a.ckpt_on, optim8bit=a.optim8bit,
+          batch=a.batch, tmax=a.tmax, tresume=a.tresume)
+
 
