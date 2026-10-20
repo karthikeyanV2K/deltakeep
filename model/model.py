@@ -11,7 +11,7 @@ sys.path.insert(0, "X:/Ai/model")
 from retention import Retention, RMSNorm, D_MODEL, MLP_HIDDEN
 
 N_LAYERS = 12
-ATTN_LAYERS = {3, 7, 11}
+ATTN_LAYERS = {2, 4, 7, 9, 11}   # PHASE B: 5 local-attn (was {3,7,11}) - domain-switch repair
 N_HEADS_ATTN = 8
 WINDOW = 512
 VOCAB = 32000
@@ -82,6 +82,24 @@ class LocalAttn(nn.Module):
         o = F.scaled_dot_product_attention(q.unsqueeze(2), k, v)   # 1 query, all keys are past
         o = o.squeeze(2).reshape(B, -1)
         return self.norm(self.out(o)), (k, v)
+
+    def forward_chunk(self, x, kv=None, pos0=0):
+        """Prefill path: T=512 chunk with rolling-window cache (matches full-seq
+        boundary behavior). Returns (y, new_cache_trimmed_to_window)."""
+        B, T, _ = x.shape
+        qkv = self.qkv(x).view(B, T, 3, self.n_heads, self.d_head).permute(2, 0, 3, 1, 4)
+        q, k, v = qkv[0].float(), qkv[1].float(), qkv[2]
+        cos, sin = rope_cache(pos0 + T, self.d_head, x.device)
+        q = apply_rope(q, cos[pos0:pos0 + T], sin[pos0:pos0 + T]).to(v.dtype)
+        k = apply_rope(k, cos[pos0:pos0 + T], sin[pos0:pos0 + T]).to(v.dtype)
+        if kv is not None:
+            k = torch.cat([kv[0], k], dim=2)
+            v = torch.cat([kv[1], v], dim=2)
+        Tt = k.shape[2]
+        mask = torch.ones(T, Tt, dtype=torch.bool, device=x.device).tril(diagonal=Tt - T)
+        o = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        o = o.transpose(1, 2).reshape(B, T, x.shape[-1])
+        return self.norm(self.out(o)), (k[:, :, -self.window:], v[:, :, -self.window:])
 
 
 class Block(nn.Module):
@@ -171,13 +189,40 @@ class DeltaKeepHybrid(nn.Module):
         logits = self.head(self.norm(x))
         return logits[:, 0], ns, nc
 
+    def prefill(self, ids, states=None, attn_cache=None):
+        """Fast context ingestion: 512-token chunks seed retention states AND
+        attn window caches (~40x faster than step_token loop, same O(1) result).
+        Returns (last_logits, states, attn_cache, pos)."""
+        B, T = ids.shape
+        assert B == 1, "prefill is single-stream"
+        states = list(states) if states is not None else [None] * len(self.blocks)
+        acache = list(attn_cache) if attn_cache is not None else [None] * len(self.blocks)
+        pos, C = 0, 512
+        with torch.autocast(ids.device.type, torch.bfloat16):
+            for s in range(0, T, C):
+                e = min(s + C, T)
+                x = self.embed(ids[:, s:e])
+                for i, b in enumerate(self.blocks):
+                    h = b.n1(x)
+                    if b.is_attn:
+                        o, acache[i] = b.mix.forward_chunk(h, acache[i], pos)
+                        x = x + o
+                    else:
+                        o, states[i] = b.mix(h, states[i])
+                        x = x + o
+                    x = x + b.mlp(b.n2(x))
+                pos += e - s
+            logits = self.head(self.norm(x))
+        return logits[:, -1].float(), states, acache, pos
+
 
 if __name__ == "__main__":
     m = DeltaKeepHybrid()
     m.eval()
     n = sum(p.numel() for p in m.parameters())
     print(f"params = {n / 1e6:.1f}M (tied head, was 120.5M untied)")
-    print(f"attn layers = {sorted(ATTN_LAYERS)} (RoPE w512), retention = 9 (delta-rule chunk128)")
+    print(f"attn layers = {sorted(ATTN_LAYERS)} (RoPE w512), "
+          f"retention = {N_LAYERS - len(ATTN_LAYERS)} (delta-rule chunk128)")
     with torch.no_grad():
         ids = torch.randint(0, 100, (1, 256))
         lg, st = m(ids, return_states=True)

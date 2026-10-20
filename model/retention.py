@@ -80,8 +80,8 @@ class Retention(nn.Module):
             q = nn.functional.pad(q, (0, 0, 0, 0, 0, pad))
             k = nn.functional.pad(k, (0, 0, 0, 0, 0, pad))
             v = nn.functional.pad(v, (0, 0, 0, 0, 0, pad))
-            a = nn.functional.pad(a, (0, 0, 0, 0, 0, pad))
-            b = nn.functional.pad(b, (0, 0, 0, 0, 0, pad))
+            a = nn.functional.pad(a, (0, 0, 0, pad))          # 3-D (B,T,H): pad T dim
+            b = nn.functional.pad(b, (0, 0, 0, pad))
         Tp = T + pad
         cs = a.clamp_min(1e-6).log().cumsum(dim=1)          # (B,Tp,H) global log-cumsum
         out = torch.empty(B, Tp, H, dh, device=x.device, dtype=torch.float32)
