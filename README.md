@@ -45,7 +45,19 @@ text → ByteLevel BPE 32k (u16) → embed 768 (tied head)
   - M2 stream 1M: hybrid 0.08 KB/tok flat SURVIVED | baseline OOM @ 51,200 tok (reproduced)
   - M3 decode: 58.1 vs 63.7 tok/s (91%, OK) | M4 recall: no signal at this scale
   - thermal pacer: adaptive 0-3s micro-idles/step, no more 87C sustained burn
-- Stage 2 (domain LoRA + pytest self-loop, NF4/Q4 export, infer server): specs only
+- Phase B (HYBRID-REPAIR, 5 attn layers): hypothesis FAILED (gap unchanged),
+  stream win reproduced 3x; layer ratio now ATTN_LAYERS = {2,4,7,9,11}
+- Phase C (infer server): DONE - prefill 128k tok/16.6s, gen ~20 tok/s,
+  state 1.38MB FIXED, context-conditioned generation verified live
+- STAGE 2A (DAPT code adapter): DONE - frozen base + LoRA r16 (1.97M) +
+  selective gates trainable (4.26M), 13.7M python tokens + 5% replay;
+  py val 3.76->3.72, generic 1.74->1.66 (zero catastrophic forgetting)
+- STAGE 2B (self-loop): machinery PROVEN, generator-limited. Verifier gate ✓
+  (sandboxed asserts, self-tested). Sampling yield ~0% at 96M params (spec
+  stop-rule on round 1); loop validated end-to-end via gate-verified seed
+  records after fixing label-shift + scaffold-space-token + primer-asymmetry
+  bugs: greedy pass 0% -> 6/36 (17%) on trained tasks (maxnum/make_range 3/3).
+  Next unlock: bigger base (V2-BIG) - in-context copy needs scale.
 - v2 levers: 1.2B tokens, MTP ablation, chunk-kernel speedup, fast prefill,
   more local-attn layers (domain-switch mitigation)
 
