@@ -61,6 +61,17 @@ if os.path.exists(INCK) and not os.path.exists(CK):
     shutil.copy(INCK, CK)
     print("[kaggle] pulled latest.pt from prior session output", flush=True)
 
+INTOK = "/kaggle/input/v2big-runner/ai/data/mmap/tokenizer-32k.json"
+if os.path.exists(INTOK):
+    shutil.copy(INTOK, W_MMAP + "/tokenizer-32k.json")
+    print("[kaggle] pulled tokenizer from prior session (deterministic vocab)",
+          flush=True)
+
+INCORPUS = "/kaggle/input/v2big-runner/ai/data/mmap/train_u16.bin"
+if os.path.exists(INCORPUS) and not os.path.exists(W_MMAP + "/train_u16.bin"):
+    shutil.copy(INCORPUS, W_MMAP + "/train_u16.bin")
+    print("[kaggle] pulled corpus (2.4GB) from prior session", flush=True)
+
 import build_real
 TOK = Path(W_MMAP + "/tokenizer-32k.json")
 build_real.TOK_PATH = TOK          # patch BEFORE any save; global resolved at save time
