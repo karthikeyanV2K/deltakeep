@@ -64,6 +64,27 @@ if os.path.exists(INCK) and not os.path.exists(CK):
 import build_real
 TOK = Path(W_MMAP + "/tokenizer-32k.json")
 build_real.TOK_PATH = TOK          # patch BEFORE any save; global resolved at save time
+
+STORY_TXT = "/kaggle/input/tiny-stories-ds/TinyStoriesV3-GPT4-train.txt"
+if os.path.exists(STORY_TXT):
+    def kaggle_stories_iter(max_stories=None):
+        n = 0
+        with open(STORY_TXT, encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                yield line
+                n += 1
+                if max_stories and n >= max_stories:
+                    return
+    build_real.stories_iter = kaggle_stories_iter
+    print("[kaggle] stories source: attached TinyStories txt (no internet)",
+          flush=True)
+else:
+    print("FATAL: TinyStories txt not found in attached datasets "
+          f"(ls input: {os.listdir('/kaggle/input')})", flush=True)
+    sys.exit(1)
 if not TOK.exists():
     t0 = time.time()
     print("[kaggle] training ByteLevel BPE 32k from scratch...", flush=True)

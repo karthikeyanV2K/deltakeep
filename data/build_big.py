@@ -94,6 +94,9 @@ def run(target=1_200_000_000, seed=13):
         buf.extend(ids[:SEQ])
         buf.append(eos)
         n_tok += min(len(ids), SEQ) + 1
+        if len(buf) >= 50_000_000:
+            flush()
+            save_prog()
         return True
 
     t0 = time.time()
