@@ -7,9 +7,10 @@ S3/S4: --ckpt-on (grad checkpointing) and --optim8bit (bnb AdamW8bit) optional f
 Kept: ckpt@500 + auto-resume, bf16 autocast (no FP8 on Ampere).
 Run: py -3.13 X:/Ai/train/loop.py --steps 1000
 """
-import sys, time, math, argparse
-sys.path.insert(0, "X:/Ai/model")
-sys.path.insert(0, "X:/Ai/train")
+import sys, time, math, argparse, os
+ROOT = os.environ.get("XAI_ROOT", "X:/Ai")
+sys.path.insert(0, ROOT + "/model")
+sys.path.insert(0, ROOT + "/train")
 from pathlib import Path
 import torch
 import torch.nn as nn
@@ -19,7 +20,7 @@ from thermal import Pacer
 from dataset import (MmapBatch, EvalStream, CKPT_DIR, CKPT_EVERY, VAL_EVERY,
                      LR, LR_MIN, SEQ, BATCH, CLIP, DEVICE)
 
-LOGF = Path("X:/Ai/train/logs/train.log")
+LOGF = Path(ROOT + "/train/logs/train.log")
 LOGF.parent.mkdir(parents=True, exist_ok=True)
 
 
@@ -41,6 +42,15 @@ def save_ckpt(model, opt, step, loss):
     blob = {"step": step, "loss": loss, "model": model.state_dict(), "opt": opt.state_dict()}
     torch.save(blob, str(CKPT_DIR / f"step_{step}.pt"))
     torch.save(blob, str(CKPT_DIR / "latest.pt"))
+    keeps = sorted(CKPT_DIR.glob("step_*.pt"), key=lambda p: int(p.stem.split("_")[1]))[-3:]
+    keep_names = {p.name for p in keeps} | {"step_3050.pt"}
+    for p in CKPT_DIR.glob("step_*.pt"):
+        if p.name not in keep_names:
+            try:
+                p.unlink()
+                log(f"  culled old ckpt {p.name}")
+            except OSError:
+                pass
     log(f"  ckpt saved step_{step}.pt")
 
 

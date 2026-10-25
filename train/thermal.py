@@ -3,8 +3,7 @@ Pauses training when hot, resumes when cool. In-process = no ckpt loss, no crash
 Zero impact when cool: one nvidia-smi query per optimizer step.
 Usage: from thermal import guard; guard(log)  # inside opt-step block
 """
-import subprocess
-import time
+import os, subprocess, time
 
 THERM_PAUSE = 82.0
 THERM_RESUME = 70.0
@@ -47,6 +46,8 @@ class Pacer:
         self.max_pace = max_pace
 
     def rest(self, log=print):
+        if os.environ.get("XAI_PACER", "").lower() in ("off", "0", "no"):
+            return
         t = temp()
         if t is None:
             time.sleep(self.pace)

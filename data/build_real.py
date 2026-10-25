@@ -23,17 +23,24 @@ FLUSH_TOKENS = 1_000_000
 
 
 def collect_python(max_files=4000):
-    root = Path(sys.prefix) / "Lib"
     docs = []
-    for f in sorted(root.rglob("*.py")):
-        if len(docs) >= max_files:
-            break
+    for root in sys.path:
+        p = Path(root)
+        if not p.is_dir():
+            continue
         try:
-            t = f.read_text(errors="ignore")
+            cands = sorted(p.rglob("*.py"))
         except Exception:
             continue
-        if 200 < len(t) < 60_000:
-            docs.append(t)
+        for f in cands:
+            if len(docs) >= max_files:
+                return docs
+            try:
+                t = f.read_text(errors="ignore")
+            except Exception:
+                continue
+            if 200 < len(t) < 60_000:
+                docs.append(t)
     return docs
 
 

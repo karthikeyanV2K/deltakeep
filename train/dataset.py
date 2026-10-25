@@ -2,6 +2,7 @@
 S1: WARMUP computed in loop from max_steps (was hardcoded 2000 > run length).
 """
 from pathlib import Path
+import os
 import torch
 
 LR = 3e-4
@@ -12,10 +13,11 @@ GRAD_ACCUM = 16
 CLIP = 1.0
 CKPT_EVERY = 500
 VAL_EVERY = 200
-CKPT_DIR = Path("X:/Ai/train/ckpts")
+ROOT = os.environ.get("XAI_ROOT", "X:/Ai")   # portable: kaggle sets /kaggle/working/ai
+CKPT_DIR = Path(ROOT + "/train/ckpts")
 CKPT_DIR.mkdir(parents=True, exist_ok=True)
-TRAIN_BIN = Path("X:/Ai/data/mmap/train_u16.bin")
-EVAL_BIN = Path("X:/Ai/data/mmap/eval_u16.bin")
+TRAIN_BIN = Path(ROOT + "/data/mmap/train_u16.bin")
+EVAL_BIN = Path(ROOT + "/data/mmap/eval_u16.bin")
 VOCAB_SIZE = 32000
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 

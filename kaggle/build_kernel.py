@@ -1,0 +1,101 @@
+"""Build the self-contained Kaggle kernel: embeds real source files as strings,
+writes them at runtime, bootstraps tokenizer (if missing), builds 1.2B corpus,
+then trains. No dataset upload needed (datasets API blocked on this account).
+"""
+FILES = [
+    ("retention.py", "X:/Ai/model/retention.py"),
+    ("model.py", "X:/Ai/model/model.py"),
+    ("dataset.py", "X:/Ai/train/dataset.py"),
+    ("thermal.py", "X:/Ai/train/thermal.py"),
+    ("loop.py", "X:/Ai/train/loop.py"),
+    ("build_real.py", "X:/Ai/data/build_real.py"),
+    ("build_big.py", "X:/Ai/data/build_big.py"),
+]
+
+out = ['"""DELTAKEEP V2-BIG: SELF-CONTAINED Kaggle kernel.\n',
+       "Writes embedded sources to /kaggle/working/ai, builds tokenizer+corpus,\n",
+       'then trains. Cross-session: outputs keep ckpts.\n', '"""\n',
+       "import os, sys\n", "W = '/kaggle/working/ai'\n",
+       "os.environ['XAI_ROOT'] = W\n",'SOURCES = {\n']
+
+for name, path in FILES:
+    with open(path, encoding="utf-8") as f:
+        src = f.read()
+    # triple-quote-safe embedding
+    if '"""' in src:
+        delim = "'''" if "'''" not in src else "'\"\"ulate'"
+        if "'''" in src:
+            raise SystemExit(f"unsupported quoting in {name}")
+    else:
+        delim = '"""'
+    out.append(f'{delim}{name}{delim}: r{delim}{src}{delim},\n')
+out.append('}\n')
+
+body = '''
+
+import glob, shutil, subprocess, sys, time
+from pathlib import Path
+
+for name, src in SOURCES.items():
+    sub = "model" if name in ("retention.py", "model.py") else \\
+        ("data" if name in ("build_real.py", "build_big.py") else "train")
+    d = os.path.join(W, sub)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+        f.write(src)
+
+W_DATA = W + "/data"
+W_MMAP = W_DATA + "/mmap"
+os.makedirs(W_MMAP, exist_ok=True)
+os.makedirs(W + "/logs", exist_ok=True)
+os.makedirs(W + "/train/ckpts", exist_ok=True)
+os.makedirs(W + "/train/logs", exist_ok=True)
+
+sys.path.insert(0, W_DATA)
+sys.path.insert(0, W + "/model")
+sys.path.insert(0, W + "/train")
+
+INCK = "/kaggle/input/v2big-runner/latest.pt"
+CK = W + "/train/ckpts/latest.pt"
+if os.path.exists(INCK) and not os.path.exists(CK):
+    shutil.copy(INCK, CK)
+    print("[kaggle] pulled latest.pt from prior session output", flush=True)
+
+import build_real
+TOK = Path(W_MMAP + "/tokenizer-32k.json")
+build_real.TOK_PATH = TOK          # patch BEFORE any save; global resolved at save time
+if not TOK.exists():
+    t0 = time.time()
+    print("[kaggle] training ByteLevel BPE 32k from scratch...", flush=True)
+    sample = list(build_real.python_windows(build_real.collect_python()[:1200]))[:4000]
+    sample += [t for t in build_real.stories_iter(max_stories=8000)]
+    tok = build_real.train_tokenizer(sample)
+    print(f"tokenizer done vocab={tok.get_vocab_size()} ({time.time()-t0:.0f}s)",
+          flush=True)
+else:
+    print("[kaggle] tokenizer present", flush=True)
+
+BIN = Path(W_MMAP + "/train_u16.bin")
+if not BIN.exists():
+    t0 = time.time()
+    os.environ["BIGBIN"] = str(BIN)
+    os.environ["BIGPROG"] = W_MMAP + "/big.progress"
+    os.environ["V2BIGLOG"] = W + "/logs/v2big.log"
+    import build_big
+    r = build_big.run(target=1200000000)
+    print(f"corpus rc: {r} ({time.time()-t0:.0f}s)", flush=True)
+else:
+    print("[kaggle] corpus present", flush=True)
+
+print("=== launching training loop (36,610 steps target) ===", flush=True)
+env = dict(os.environ)
+env["XAI_PACER"] = "off"
+subprocess.run([sys.executable, "-u", W + "/train/loop.py", "--steps", "36610",
+                "--ckpt-on"], cwd=W, env=env)
+print("=== session ended ===", flush=True)
+'''
+out.append(body)
+with open("X:/Ai/kaggle/v2big-runner/runner.py", "w", encoding="utf-8") as f:
+    f.write("".join(out))
+import os
+print("kernel written:", os.path.getsize("X:/Ai/kaggle/v2big-runner/runner.py"), "bytes")
