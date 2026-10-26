@@ -5,7 +5,7 @@
 - resumable: big.progress sidecar ({n_tok,n_py,n_story}); binary mode: append
 Run:  py -3.13 X:/Ai/data/build_big.py --target 1200000000
 """
-import argparse, hashlib, os, random, subprocess, sys, time
+import argparse, hashlib, os, random, shutil, subprocess, sys, time
 from pathlib import Path
 import numpy as np
 from tokenizers import Tokenizer
@@ -139,15 +139,20 @@ def run(target=1_200_000_000, seed=13):
         log("FATAL: no shards written")
         return False
     if len(parts) == 1:
-        cmd = ["cmd", "/c", "copy", "/y", str(parts[0]), str(BIN)]
-    else:
+        shutil.copyfile(parts[0], BIN)
+    elif os.name == "nt":
         cmd = ["cmd", "/c", "copy", "/y", "/b", "+".join(str(p) for p in parts),
                str(BIN)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    log(f"join rc={r.returncode}")
-    if r.returncode != 0:
-        log(f"FATAL: join failed: {r.stderr[:200]}")
-        return False
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        log(f"join rc={r.returncode}")
+        if r.returncode != 0:
+            log(f"FATAL: join failed: {r.stderr[:200]}")
+            return False
+    else:
+        with open(BIN, "wb") as out_f:
+            for p in parts:
+                with open(p, "rb") as in_f:
+                    shutil.copyfileobj(in_f, out_f, 1 << 24)
     total = 0
     with open(BIN, "rb") as ff:
         while True:

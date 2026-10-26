@@ -116,9 +116,14 @@ if not BIN.exists():
     import build_big
     r = build_big.run(target=1200000000)
     print(f"corpus rc: {r} ({time.time()-t0:.0f}s)", flush=True)
+    if not r:
+        print("FATAL: corpus build failed - aborting session", flush=True)
+        sys.exit(1)
 else:
     print("[kaggle] corpus present", flush=True)
 
+print("=== GPU check ===", flush=True)
+subprocess.run(["nvidia-smi"], env=dict(os.environ))
 print("=== launching training loop (36,610 steps target) ===", flush=True)
 env = dict(os.environ)
 env["XAI_PACER"] = "off"
