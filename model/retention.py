@@ -6,12 +6,18 @@ step(): O(1) recurrent, state (B,H,dh,dh) fp32, for infer + drift gate.
 All state math fp32 for stability; heavy projections stay autocast bf16.
 """
 import math
+import os
 import torch
 import torch.nn as nn
 
-D_MODEL = 768
-N_HEADS_RET = 12
-MLP_HIDDEN = 2048
+if os.environ.get("XAI_MODEL", "").lower() in ("305m", "big"):
+    D_MODEL = 1024
+    N_HEADS_RET = 16
+    MLP_HIDDEN = 4096
+else:
+    D_MODEL = 768
+    N_HEADS_RET = 12
+    MLP_HIDDEN = 2048
 CHUNK = 128
 GAMMA_LO = 0.90
 GAMMA_HI = 0.999

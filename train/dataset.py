@@ -5,8 +5,8 @@ from pathlib import Path
 import os
 import torch
 
-LR = 3e-4
-LR_MIN = 3e-5
+LR = float(os.environ.get("XAI_LR", "3e-4"))
+LR_MIN = float(os.environ.get("XAI_LR_MIN", "3e-5"))
 SEQ = 1024
 BATCH = 2
 GRAD_ACCUM = 16

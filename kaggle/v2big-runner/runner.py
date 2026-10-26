@@ -14,12 +14,18 @@ step(): O(1) recurrent, state (B,H,dh,dh) fp32, for infer + drift gate.
 All state math fp32 for stability; heavy projections stay autocast bf16.
 """
 import math
+import os
 import torch
 import torch.nn as nn
 
-D_MODEL = 768
-N_HEADS_RET = 12
-MLP_HIDDEN = 2048
+if os.environ.get("XAI_MODEL", "").lower() in ("305m", "big"):
+    D_MODEL = 1024
+    N_HEADS_RET = 16
+    MLP_HIDDEN = 4096
+else:
+    D_MODEL = 768
+    N_HEADS_RET = 12
+    MLP_HIDDEN = 2048
 CHUNK = 128
 GAMMA_LO = 0.90
 GAMMA_HI = 0.999
@@ -146,6 +152,7 @@ D3 fix: RoPE on local-attn q/k (was position-blind).
 S6 fix: tied head (-24.5M, 96M total).
 S8 fix: state-seeding API - forward(ids, states, return_states) + grad-ckpt hook.
 """
+import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -153,9 +160,14 @@ import sys
 sys.path.insert(0, "X:/Ai/model")
 from retention import Retention, RMSNorm, D_MODEL, MLP_HIDDEN
 
-N_LAYERS = 12
-ATTN_LAYERS = {2, 4, 7, 9, 11}   # PHASE B: 5 local-attn (was {3,7,11}) - domain-switch repair
-N_HEADS_ATTN = 8
+if os.environ.get("XAI_MODEL", "").lower() in ("305m", "big"):
+    N_LAYERS = 20
+    ATTN_LAYERS = {3, 5, 8, 11, 14, 16}
+    N_HEADS_ATTN = 16
+else:
+    N_LAYERS = 12
+    ATTN_LAYERS = {2, 4, 7, 9, 11}
+    N_HEADS_ATTN = 8
 WINDOW = 512
 VOCAB = 32000
 
@@ -378,8 +390,8 @@ from pathlib import Path
 import os
 import torch
 
-LR = 3e-4
-LR_MIN = 3e-5
+LR = float(os.environ.get("XAI_LR", "3e-4"))
+LR_MIN = float(os.environ.get("XAI_LR_MIN", "3e-5"))
 SEQ = 1024
 BATCH = 2
 GRAD_ACCUM = 16
@@ -893,7 +905,7 @@ if __name__ == "__main__":
 - resumable: big.progress sidecar ({n_tok,n_py,n_story}); binary mode: append
 Run:  py -3.13 X:/Ai/data/build_big.py --target 1200000000
 """
-import argparse, hashlib, os, random, subprocess, sys, time
+import argparse, hashlib, os, random, shutil, subprocess, sys, time
 from pathlib import Path
 import numpy as np
 from tokenizers import Tokenizer
@@ -1027,15 +1039,20 @@ def run(target=1_200_000_000, seed=13):
         log("FATAL: no shards written")
         return False
     if len(parts) == 1:
-        cmd = ["cmd", "/c", "copy", "/y", str(parts[0]), str(BIN)]
-    else:
+        shutil.copyfile(parts[0], BIN)
+    elif os.name == "nt":
         cmd = ["cmd", "/c", "copy", "/y", "/b", "+".join(str(p) for p in parts),
                str(BIN)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    log(f"join rc={r.returncode}")
-    if r.returncode != 0:
-        log(f"FATAL: join failed: {r.stderr[:200]}")
-        return False
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        log(f"join rc={r.returncode}")
+        if r.returncode != 0:
+            log(f"FATAL: join failed: {r.stderr[:200]}")
+            return False
+    else:
+        with open(BIN, "wb") as out_f:
+            for p in parts:
+                with open(p, "rb") as in_f:
+                    shutil.copyfileobj(in_f, out_f, 1 << 24)
     total = 0
     with open(BIN, "rb") as ff:
         while True:
@@ -1088,11 +1105,33 @@ sys.path.insert(0, W_DATA)
 sys.path.insert(0, W + "/model")
 sys.path.insert(0, W + "/train")
 
+os.environ["XAI_MODEL"] = "305m"
+os.environ["XAI_LR"] = "1.8e-4"
+os.environ["XAI_LR_MIN"] = "1.8e-5"
+
+if not os.path.exists(W_MMAP + "/eval_u16.bin"):
+    import base64 as b64mod
+    with open(W_MMAP + "/eval_u16.bin", "wb") as ef:
+        ef.write(b64mod.b64decode(EVAL_B64))
+    print("[kaggle] eval_u16.bin written (frozen v2 held-out, VAL comparable)",
+          flush=True)
+
 INCK = "/kaggle/input/v2big-runner/latest.pt"
 CK = W + "/train/ckpts/latest.pt"
 if os.path.exists(INCK) and not os.path.exists(CK):
     shutil.copy(INCK, CK)
     print("[kaggle] pulled latest.pt from prior session output", flush=True)
+
+INTOK = "/kaggle/input/v2big-runner/ai/data/mmap/tokenizer-32k.json"
+if os.path.exists(INTOK):
+    shutil.copy(INTOK, W_MMAP + "/tokenizer-32k.json")
+    print("[kaggle] pulled tokenizer from prior session (deterministic vocab)",
+          flush=True)
+
+INCORPUS = "/kaggle/input/v2big-runner/ai/data/mmap/train_u16.bin"
+if os.path.exists(INCORPUS) and not os.path.exists(W_MMAP + "/train_u16.bin"):
+    shutil.copy(INCORPUS, W_MMAP + "/train_u16.bin")
+    print("[kaggle] pulled corpus (2.4GB) from prior session", flush=True)
 
 import build_real
 TOK = Path(W_MMAP + "/tokenizer-32k.json")
@@ -1138,9 +1177,21 @@ if not BIN.exists():
     import build_big
     r = build_big.run(target=1200000000)
     print(f"corpus rc: {r} ({time.time()-t0:.0f}s)", flush=True)
+    if not r:
+        print("FATAL: corpus build failed - aborting session", flush=True)
+        sys.exit(1)
 else:
     print("[kaggle] corpus present", flush=True)
 
+import torch
+from model import DeltaKeepHybrid
+_m = DeltaKeepHybrid()
+print(f"[kaggle] V3 model: {sum(p.numel() for p in _m.parameters()) / 1e6:.1f}M params"
+      f" | layers={len(_m.blocks)}", flush=True)
+del _m
+
+print("=== GPU check ===", flush=True)
+subprocess.run(["nvidia-smi"], env=dict(os.environ))
 print("=== launching training loop (36,610 steps target) ===", flush=True)
 env = dict(os.environ)
 env["XAI_PACER"] = "off"

@@ -12,6 +12,10 @@ FILES = [
     ("build_big.py", "X:/Ai/data/build_big.py"),
 ]
 
+import base64, os
+EVAL_B64 = base64.b64encode(open("X:/Ai/data/mmap/eval_u16.bin", "rb").read()).decode()
+print(f"eval bin embedded: {len(EVAL_B64)} b64 chars")
+
 out = ['"""DELTAKEEP V2-BIG: SELF-CONTAINED Kaggle kernel.\n',
        "Writes embedded sources to /kaggle/working/ai, builds tokenizer+corpus,\n",
        'then trains. Cross-session: outputs keep ckpts.\n', '"""\n',
@@ -54,6 +58,17 @@ os.makedirs(W + "/train/logs", exist_ok=True)
 sys.path.insert(0, W_DATA)
 sys.path.insert(0, W + "/model")
 sys.path.insert(0, W + "/train")
+
+os.environ["XAI_MODEL"] = "305m"
+os.environ["XAI_LR"] = "1.8e-4"
+os.environ["XAI_LR_MIN"] = "1.8e-5"
+
+if not os.path.exists(W_MMAP + "/eval_u16.bin"):
+    import base64 as b64mod
+    with open(W_MMAP + "/eval_u16.bin", "wb") as ef:
+        ef.write(b64mod.b64decode(EVAL_B64))
+    print("[kaggle] eval_u16.bin written (frozen v2 held-out, VAL comparable)",
+          flush=True)
 
 INCK = "/kaggle/input/v2big-runner/latest.pt"
 CK = W + "/train/ckpts/latest.pt"
@@ -121,6 +136,13 @@ if not BIN.exists():
         sys.exit(1)
 else:
     print("[kaggle] corpus present", flush=True)
+
+import torch
+from model import DeltaKeepHybrid
+_m = DeltaKeepHybrid()
+print(f"[kaggle] V3 model: {sum(p.numel() for p in _m.parameters()) / 1e6:.1f}M params"
+      f" | layers={len(_m.blocks)}", flush=True)
+del _m
 
 print("=== GPU check ===", flush=True)
 subprocess.run(["nvidia-smi"], env=dict(os.environ))

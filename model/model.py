@@ -3,6 +3,7 @@ D3 fix: RoPE on local-attn q/k (was position-blind).
 S6 fix: tied head (-24.5M, 96M total).
 S8 fix: state-seeding API - forward(ids, states, return_states) + grad-ckpt hook.
 """
+import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -10,9 +11,14 @@ import sys
 sys.path.insert(0, "X:/Ai/model")
 from retention import Retention, RMSNorm, D_MODEL, MLP_HIDDEN
 
-N_LAYERS = 12
-ATTN_LAYERS = {2, 4, 7, 9, 11}   # PHASE B: 5 local-attn (was {3,7,11}) - domain-switch repair
-N_HEADS_ATTN = 8
+if os.environ.get("XAI_MODEL", "").lower() in ("305m", "big"):
+    N_LAYERS = 20
+    ATTN_LAYERS = {3, 5, 8, 11, 14, 16}
+    N_HEADS_ATTN = 16
+else:
+    N_LAYERS = 12
+    ATTN_LAYERS = {2, 4, 7, 9, 11}
+    N_HEADS_ATTN = 8
 WINDOW = 512
 VOCAB = 32000
 
