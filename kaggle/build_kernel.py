@@ -34,6 +34,7 @@ for name, path in FILES:
         delim = '"""'
     out.append(f'{delim}{name}{delim}: r{delim}{src}{delim},\n')
 out.append('}\n')
+out.append(f"EVAL_B64 = '{EVAL_B64}'\n")
 
 body = '''
 
