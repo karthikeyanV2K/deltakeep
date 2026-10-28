@@ -20,6 +20,11 @@ from thermal import Pacer
 from dataset import (MmapBatch, EvalStream, CKPT_DIR, CKPT_EVERY, VAL_EVERY,
                      LR, LR_MIN, SEQ, BATCH, CLIP, DEVICE)
 
+# AMP: T4 (Turing) has no bf16 tensor cores - set XAI_AMP=fp16 there.
+AMP_DTYPE = torch.float16 if os.environ.get("XAI_AMP") == "fp16" else torch.bfloat16
+SCALER = (torch.amp.GradScaler("cuda") if AMP_DTYPE is torch.float16
+          and DEVICE == "cuda" else None)
+
 LOGF = Path(ROOT + "/train/logs/train.log")
 LOGF.parent.mkdir(parents=True, exist_ok=True)
 
@@ -74,7 +79,7 @@ def val_loss(model):
     tot, n = 0.0, 0
     for x, y in ev.batches(5):
         x, y = x.to(DEVICE), y.to(DEVICE)
-        with torch.autocast(DEVICE, torch.bfloat16):
+        with torch.autocast(DEVICE, AMP_DTYPE):
             logits = model(x)
         l = nn.functional.cross_entropy(logits.reshape(-1, VOCAB).float(), y.reshape(-1))
         tot += l.item()
@@ -93,7 +98,8 @@ def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0,
     assert accum_n * batch * SEQ == 32768, "eff batch must stay 32768 tokens"
     warmup = min(500, max(10, max_steps // 10))
     log(f"[train] {DEVICE} torch {torch.__version__} | seq={SEQ} b={batch} accum={accum_n} "
-        f"eff={batch * SEQ * accum_n} tok/step | warmup={warmup} cosine -> {LR_MIN}")
+        f"eff={batch * SEQ * accum_n} tok/step | warmup={warmup} cosine -> {LR_MIN} | "
+        f"amp={'fp16+scaler' if SCALER is not None else str(AMP_DTYPE)}")
     model = DeltaKeepHybrid().to(DEVICE)
     if optim8bit:
         import bitsandbytes as bnb
@@ -112,19 +118,28 @@ def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0,
     while step < max_steps:
         x, y = loader.next()
         x, y = x.to(DEVICE, non_blocking=True), y.to(DEVICE, non_blocking=True)
-        with torch.autocast(DEVICE, torch.bfloat16):
+        with torch.autocast(DEVICE, AMP_DTYPE):
             logits = model(x, use_ckpt=use_ckpt)
             loss = nn.functional.cross_entropy(
                 logits.reshape(-1, VOCAB).float(), y.reshape(-1)) / accum_n
-        loss.backward()
+        if SCALER is not None:
+            SCALER.scale(loss).backward()
+        else:
+            loss.backward()
         ran = True
         accum += 1
         micros_win += 1
         if accum >= accum_n:
+            if SCALER is not None:
+                SCALER.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(model.parameters(), CLIP)
             for g in opt.param_groups:
                 g["lr"] = lr_at(step, warmup, max_steps)
-            opt.step()
+            if SCALER is not None:
+                SCALER.step(opt)
+                SCALER.update()
+            else:
+                opt.step()
             opt.zero_grad()
             accum = 0
             step += 1

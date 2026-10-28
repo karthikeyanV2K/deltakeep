@@ -157,7 +157,7 @@ if not BIN.exists():
 else:
     print("[kaggle] corpus present", flush=True)
 
-(W_MMAP + "/tok.marker").write_text(TOK_HASH)
+Path(W_MMAP + "/tok.marker").write_text(TOK_HASH)
 if not os.path.exists(W_MMAP + "/carved.marker"):
     n_bytes = BIN.stat().st_size
     with open(BIN, "rb") as cf:
@@ -167,7 +167,7 @@ if not os.path.exists(W_MMAP + "/carved.marker"):
         ef.write(evb)
     with open(BIN, "r+b") as tf:
         tf.truncate(n_bytes - 20000)
-    (W_MMAP + "/carved.marker").write_text("carved")
+    Path(W_MMAP + "/carved.marker").write_text("carved")
     print("[kaggle] eval carved from corpus tail (10k tok) + train truncated "
           "- strictly held-out", flush=True)
 elif not os.path.exists(W_MMAP + "/eval_u16.bin"):
@@ -186,6 +186,7 @@ subprocess.run(["nvidia-smi"], env=dict(os.environ))
 print("=== launching training loop (36,610 steps target) ===", flush=True)
 env = dict(os.environ)
 env["XAI_PACER"] = "off"
+env["XAI_AMP"] = "fp16"
 subprocess.run([sys.executable, "-u", W + "/train/loop.py", "--steps", "36610",
                 "--ckpt-on", "--batch", "4"], cwd=W, env=env)
 print("=== session ended ===", flush=True)

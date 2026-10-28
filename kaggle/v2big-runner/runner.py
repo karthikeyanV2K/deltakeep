@@ -551,6 +551,11 @@ from thermal import Pacer
 from dataset import (MmapBatch, EvalStream, CKPT_DIR, CKPT_EVERY, VAL_EVERY,
                      LR, LR_MIN, SEQ, BATCH, CLIP, DEVICE)
 
+# AMP: T4 (Turing) has no bf16 tensor cores - set XAI_AMP=fp16 there.
+AMP_DTYPE = torch.float16 if os.environ.get("XAI_AMP") == "fp16" else torch.bfloat16
+SCALER = (torch.amp.GradScaler("cuda") if AMP_DTYPE is torch.float16
+          and DEVICE == "cuda" else None)
+
 LOGF = Path(ROOT + "/train/logs/train.log")
 LOGF.parent.mkdir(parents=True, exist_ok=True)
 
@@ -605,7 +610,7 @@ def val_loss(model):
     tot, n = 0.0, 0
     for x, y in ev.batches(5):
         x, y = x.to(DEVICE), y.to(DEVICE)
-        with torch.autocast(DEVICE, torch.bfloat16):
+        with torch.autocast(DEVICE, AMP_DTYPE):
             logits = model(x)
         l = nn.functional.cross_entropy(logits.reshape(-1, VOCAB).float(), y.reshape(-1))
         tot += l.item()
@@ -624,7 +629,8 @@ def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0,
     assert accum_n * batch * SEQ == 32768, "eff batch must stay 32768 tokens"
     warmup = min(500, max(10, max_steps // 10))
     log(f"[train] {DEVICE} torch {torch.__version__} | seq={SEQ} b={batch} accum={accum_n} "
-        f"eff={batch * SEQ * accum_n} tok/step | warmup={warmup} cosine -> {LR_MIN}")
+        f"eff={batch * SEQ * accum_n} tok/step | warmup={warmup} cosine -> {LR_MIN} | "
+        f"amp={'fp16+scaler' if SCALER is not None else str(AMP_DTYPE)}")
     model = DeltaKeepHybrid().to(DEVICE)
     if optim8bit:
         import bitsandbytes as bnb
@@ -643,19 +649,28 @@ def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0,
     while step < max_steps:
         x, y = loader.next()
         x, y = x.to(DEVICE, non_blocking=True), y.to(DEVICE, non_blocking=True)
-        with torch.autocast(DEVICE, torch.bfloat16):
+        with torch.autocast(DEVICE, AMP_DTYPE):
             logits = model(x, use_ckpt=use_ckpt)
             loss = nn.functional.cross_entropy(
                 logits.reshape(-1, VOCAB).float(), y.reshape(-1)) / accum_n
-        loss.backward()
+        if SCALER is not None:
+            SCALER.scale(loss).backward()
+        else:
+            loss.backward()
         ran = True
         accum += 1
         micros_win += 1
         if accum >= accum_n:
+            if SCALER is not None:
+                SCALER.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(model.parameters(), CLIP)
             for g in opt.param_groups:
                 g["lr"] = lr_at(step, warmup, max_steps)
-            opt.step()
+            if SCALER is not None:
+                SCALER.step(opt)
+                SCALER.update()
+            else:
+                opt.step()
             opt.zero_grad()
             accum = 0
             step += 1
@@ -1088,7 +1103,7 @@ if __name__ == "__main__":
 }
 
 
-import glob, shutil, subprocess, sys, time
+import glob, hashlib, shutil, subprocess, sys, time
 from pathlib import Path
 
 for name, src in SOURCES.items():
@@ -1118,11 +1133,16 @@ import shutil as _sh
 
 # --- 1) CANONICAL TOKENIZER from dataset mount (always wins over prior output)
 INTOK = "/kaggle/input/deltakeep-canonical/tokenizer-32k.json"
+if not os.path.exists(INTOK):
+    print(f"input listing: {os.listdir('/kaggle/input')}", flush=True)
 if os.path.exists(INTOK):
     _sh.copy(INTOK, W_MMAP + "/tokenizer-32k.json")
     print("[kaggle] CANONICAL tokenizer from dataset mount", flush=True)
 TOK_HASH = hashlib.md5(open(W_MMAP + "/tokenizer-32k.json", "rb").read()).hexdigest()
 print(f"[kaggle] tokenizer md5: {TOK_HASH}", flush=True)
+with open(W_MMAP + "/canonical.flag", "w") as cf2:
+    cf2.write("1" if _sh and os.path.exists(
+        "/kaggle/input/deltakeep-canonical/tokenizer-32k.json") else "0")
 
 # --- 2) marker-guarded pulls from prior session output
 _marker_prev = "/kaggle/input/v2big-runner/ai/data/mmap/tok.marker"
@@ -1204,7 +1224,7 @@ if not BIN.exists():
 else:
     print("[kaggle] corpus present", flush=True)
 
-(W_MMAP + "/tok.marker").write_text(TOK_HASH)
+Path(W_MMAP + "/tok.marker").write_text(TOK_HASH)
 if not os.path.exists(W_MMAP + "/carved.marker"):
     n_bytes = BIN.stat().st_size
     with open(BIN, "rb") as cf:
@@ -1214,7 +1234,7 @@ if not os.path.exists(W_MMAP + "/carved.marker"):
         ef.write(evb)
     with open(BIN, "r+b") as tf:
         tf.truncate(n_bytes - 20000)
-    (W_MMAP + "/carved.marker").write_text("carved")
+    Path(W_MMAP + "/carved.marker").write_text("carved")
     print("[kaggle] eval carved from corpus tail (10k tok) + train truncated "
           "- strictly held-out", flush=True)
 elif not os.path.exists(W_MMAP + "/eval_u16.bin"):
@@ -1233,6 +1253,7 @@ subprocess.run(["nvidia-smi"], env=dict(os.environ))
 print("=== launching training loop (36,610 steps target) ===", flush=True)
 env = dict(os.environ)
 env["XAI_PACER"] = "off"
+env["XAI_AMP"] = "fp16"
 subprocess.run([sys.executable, "-u", W + "/train/loop.py", "--steps", "36610",
                 "--ckpt-on", "--batch", "4"], cwd=W, env=env)
 print("=== session ended ===", flush=True)
