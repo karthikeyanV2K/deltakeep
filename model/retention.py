@@ -102,17 +102,22 @@ class Retention(nn.Module):
                 vh = v[:, s:e].permute(0, 2, 1, 3)
                 ah = lc.permute(0, 2, 1).exp()                   # (B,H,C) decay chunkstart->j
                 bh = b[:, s:e].permute(0, 2, 1)                  # (B,H,C)
-                att = torch.matmul(qh, kh.transpose(-1, -2))     # (B,H,C,C) chunk-local ONLY
+                # V6 TUNING: att+intra in fp16 (T4/3050 tensor cores 8x fp32;
+                # q,k are l2-normalized -> |att|<=1, fp16-safe). State math fp32.
+                qh16 = qh.to(torch.float16)
+                kh16 = kh.to(torch.float16)
+                vh16 = vh.to(torch.float16)
+                att = torch.matmul(qh16, kh16.transpose(-1, -2)).float()  # (B,H,C,C)
                 Dm = lc.permute(0, 2, 1).unsqueeze(-1) - lc.permute(0, 2, 1).unsqueeze(-2)
                 A = torch.exp(Dm.masked_fill(~tril, -1e4))        # mask BEFORE exp: inf*0=NaN otherwise
-                M = att * A * bh.unsqueeze(-2)                    # bh_i broadcasts over j rows
-                intra = torch.matmul(M, vh)                       # (B,H,C,dh)
-                inter = torch.matmul(qh * ah.unsqueeze(-1), S)    # carried state, decayed to j
+                M = (att * A * bh.unsqueeze(-2)).to(torch.float16)
+                intra = torch.matmul(M, vh16).float()             # (B,H,C,dh)
+                inter = torch.matmul(qh * ah.unsqueeze(-1), S)    # carried state, decayed to j (fp32)
                 out[:, s:e] = (intra + inter).permute(0, 2, 1, 3)
                 tot = lc.permute(0, 2, 1)[:, :, -1].exp().unsqueeze(-1).unsqueeze(-1)
                 wi = (bh * (lc.permute(0, 2, 1)[:, :, -1].unsqueeze(-1)
                             - lc.permute(0, 2, 1)).exp()).unsqueeze(-1)   # (B,H,C,1) <= b_i
-                S = tot * S + torch.matmul((kh * wi).transpose(-1, -2), vh)   # (B,H,dh,dh)
+                S = tot * S + torch.matmul((kh * wi).transpose(-1, -2), vh)   # (B,H,dh,dh) fp32
             out = out[:, :T].reshape(B, T, D)
             g = torch.sigmoid(self.gate_o(x).float())
             y = self.norm(self.out(out * g))            # output path fp32 too: kills ULP cascade

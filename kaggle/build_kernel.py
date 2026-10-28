@@ -12,9 +12,8 @@ FILES = [
     ("build_big.py", "X:/Ai/data/build_big.py"),
 ]
 
-import base64, os
-EVAL_B64 = base64.b64encode(open("X:/Ai/data/mmap/eval_u16.bin", "rb").read()).decode()
-print(f"eval bin embedded: {len(EVAL_B64)} b64 chars")
+import os
+print("eval bin: carved at runtime from corpus tail (disjoint held-out)")
 
 out = ['"""DELTAKEEP V2-BIG: SELF-CONTAINED Kaggle kernel.\n',
        "Writes embedded sources to /kaggle/working/ai, builds tokenizer+corpus,\n",
@@ -34,7 +33,6 @@ for name, path in FILES:
         delim = '"""'
     out.append(f'{delim}{name}{delim}: r{delim}{src}{delim},\n')
 out.append('}\n')
-out.append(f"EVAL_B64 = '{EVAL_B64}'\n")
 
 body = '''
 
@@ -64,29 +62,45 @@ os.environ["XAI_MODEL"] = "305m"
 os.environ["XAI_LR"] = "1.8e-4"
 os.environ["XAI_LR_MIN"] = "1.8e-5"
 
-if not os.path.exists(W_MMAP + "/eval_u16.bin"):
-    import base64 as b64mod
-    with open(W_MMAP + "/eval_u16.bin", "wb") as ef:
-        ef.write(b64mod.b64decode(EVAL_B64))
-    print("[kaggle] eval_u16.bin written (frozen v2 held-out, VAL comparable)",
-          flush=True)
+import shutil as _sh
 
-INCK = "/kaggle/input/v2big-runner/latest.pt"
-CK = W + "/train/ckpts/latest.pt"
-if os.path.exists(INCK) and not os.path.exists(CK):
-    shutil.copy(INCK, CK)
-    print("[kaggle] pulled latest.pt from prior session output", flush=True)
-
-INTOK = "/kaggle/input/v2big-runner/ai/data/mmap/tokenizer-32k.json"
+# --- 1) CANONICAL TOKENIZER from dataset mount (always wins over prior output)
+INTOK = "/kaggle/input/deltakeep-canonical/tokenizer-32k.json"
 if os.path.exists(INTOK):
-    shutil.copy(INTOK, W_MMAP + "/tokenizer-32k.json")
-    print("[kaggle] pulled tokenizer from prior session (deterministic vocab)",
-          flush=True)
+    _sh.copy(INTOK, W_MMAP + "/tokenizer-32k.json")
+    print("[kaggle] CANONICAL tokenizer from dataset mount", flush=True)
+TOK_HASH = hashlib.md5(open(W_MMAP + "/tokenizer-32k.json", "rb").read()).hexdigest()
+print(f"[kaggle] tokenizer md5: {TOK_HASH}", flush=True)
 
-INCORPUS = "/kaggle/input/v2big-runner/ai/data/mmap/train_u16.bin"
-if os.path.exists(INCORPUS) and not os.path.exists(W_MMAP + "/train_u16.bin"):
-    shutil.copy(INCORPUS, W_MMAP + "/train_u16.bin")
-    print("[kaggle] pulled corpus (2.4GB) from prior session", flush=True)
+# --- 2) marker-guarded pulls from prior session output
+_marker_prev = "/kaggle/input/v2big-runner/ai/data/mmap/tok.marker"
+MATCH = (os.path.exists(_marker_prev)
+         and open(_marker_prev).read().strip() == TOK_HASH)
+if not MATCH:
+    print("[kaggle] prior output tokenizer MISMATCH/different -> fresh corpus+ckpt",
+          flush=True)
+for path_in, path_out, label in [
+    ("/kaggle/input/v2big-runner/latest.pt", W + "/train/ckpts/latest.pt", "ckpt"),
+    ("/kaggle/input/v2big-runner/ai/data/mmap/train_u16.bin",
+     W_MMAP + "/train_u16.bin", "corpus (2.4GB)"),
+]:
+    if MATCH and os.path.exists(path_in) and not os.path.exists(path_out):
+        _sh.copy(path_in, path_out)
+        print(f"[kaggle] pulled {label} from prior session", flush=True)
+if MATCH:
+    for fin, fout, lab in [
+        ("/kaggle/input/v2big-runner/ai/data/mmap/eval_u16.bin",
+         W_MMAP + "/eval_u16.bin", "eval"),
+        ("/kaggle/input/v2big-runner/ai/data/mmap/carved.marker",
+         W_MMAP + "/carved.marker", "carved.marker"),
+        ("/kaggle/input/v2big-runner/ai/data/mmap/tok.marker",
+         W_MMAP + "/tok.marker", "tok.marker"),
+    ]:
+        if os.path.exists(fin) and not os.path.exists(fout):
+            _sh.copy(fin, fout)
+            print(f"[kaggle] pulled {lab} from prior session", flush=True)
+elif os.path.exists(W_MMAP + "/eval_u16.bin"):
+    os.remove(W_MMAP + "/eval_u16.bin")
 
 import build_real
 TOK = Path(W_MMAP + "/tokenizer-32k.json")
@@ -138,6 +152,23 @@ if not BIN.exists():
 else:
     print("[kaggle] corpus present", flush=True)
 
+(W_MMAP + "/tok.marker").write_text(TOK_HASH)
+if not os.path.exists(W_MMAP + "/carved.marker"):
+    n_bytes = BIN.stat().st_size
+    with open(BIN, "rb") as cf:
+        cf.seek(n_bytes - 20000)
+        evb = cf.read()
+    with open(W_MMAP + "/eval_u16.bin", "wb") as ef:
+        ef.write(evb)
+    with open(BIN, "r+b") as tf:
+        tf.truncate(n_bytes - 20000)
+    (W_MMAP + "/carved.marker").write_text("carved")
+    print("[kaggle] eval carved from corpus tail (10k tok) + train truncated "
+          "- strictly held-out", flush=True)
+elif not os.path.exists(W_MMAP + "/eval_u16.bin"):
+    print("FATAL: carved.marker present but eval missing", flush=True)
+    sys.exit(1)
+
 import torch
 from model import DeltaKeepHybrid
 _m = DeltaKeepHybrid()
@@ -151,7 +182,7 @@ print("=== launching training loop (36,610 steps target) ===", flush=True)
 env = dict(os.environ)
 env["XAI_PACER"] = "off"
 subprocess.run([sys.executable, "-u", W + "/train/loop.py", "--steps", "36610",
-                "--ckpt-on"], cwd=W, env=env)
+                "--ckpt-on", "--batch", "4"], cwd=W, env=env)
 print("=== session ended ===", flush=True)
 '''
 out.append(body)
