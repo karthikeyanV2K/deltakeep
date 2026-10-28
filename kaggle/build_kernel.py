@@ -66,11 +66,16 @@ import shutil as _sh
 
 # --- 1) CANONICAL TOKENIZER from dataset mount (always wins over prior output)
 INTOK = "/kaggle/input/deltakeep-canonical/tokenizer-32k.json"
+if not os.path.exists(INTOK):
+    print(f"input listing: {os.listdir('/kaggle/input')}", flush=True)
 if os.path.exists(INTOK):
     _sh.copy(INTOK, W_MMAP + "/tokenizer-32k.json")
     print("[kaggle] CANONICAL tokenizer from dataset mount", flush=True)
 TOK_HASH = hashlib.md5(open(W_MMAP + "/tokenizer-32k.json", "rb").read()).hexdigest()
 print(f"[kaggle] tokenizer md5: {TOK_HASH}", flush=True)
+with open(W_MMAP + "/canonical.flag", "w") as cf2:
+    cf2.write("1" if _sh and os.path.exists(
+        "/kaggle/input/deltakeep-canonical/tokenizer-32k.json") else "0")
 
 # --- 2) marker-guarded pulls from prior session output
 _marker_prev = "/kaggle/input/v2big-runner/ai/data/mmap/tok.marker"
