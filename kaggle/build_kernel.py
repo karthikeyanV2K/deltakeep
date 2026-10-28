@@ -36,7 +36,7 @@ out.append('}\n')
 
 body = '''
 
-import glob, shutil, subprocess, sys, time
+import glob, hashlib, shutil, subprocess, sys, time
 from pathlib import Path
 
 for name, src in SOURCES.items():
