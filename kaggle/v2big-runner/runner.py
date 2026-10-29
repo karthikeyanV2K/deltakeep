@@ -574,8 +574,9 @@ def lr_at(step, warmup, total):
     return LR_MIN + 0.5 * (LR - LR_MIN) * (1 + math.cos(math.pi * min(1.0, p)))
 
 
-def save_ckpt(model, opt, step, loss):
-    blob = {"step": step, "loss": loss, "model": model.state_dict(), "opt": opt.state_dict()}
+def save_ckpt(net, opt, step, loss):
+    m = net.module if hasattr(net, "module") else net
+    blob = {"step": step, "loss": loss, "model": m.state_dict(), "opt": opt.state_dict()}
     torch.save(blob, str(CKPT_DIR / f"step_{step}.pt"))
     torch.save(blob, str(CKPT_DIR / "latest.pt"))
     keeps = sorted(CKPT_DIR.glob("step_*.pt"), key=lambda p: int(p.stem.split("_")[1]))[-3:]
@@ -632,6 +633,21 @@ def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0,
         f"eff={batch * SEQ * accum_n} tok/step | warmup={warmup} cosine -> {LR_MIN} | "
         f"amp={'fp16+scaler' if SCALER is not None else str(AMP_DTYPE)}")
     model = DeltaKeepHybrid().to(DEVICE)
+    n_gpu = torch.cuda.device_count() if DEVICE == "cuda" else 1
+    net = torch.nn.DataParallel(model) if n_gpu > 1 else model
+    if n_gpu > 1:
+        log(f"  DataParallel across {n_gpu} GPUs")
+        try:
+            _x = torch.zeros(2, SEQ, dtype=torch.long, device=DEVICE)
+            _y = torch.zeros(2, SEQ, dtype=torch.long, device=DEVICE)
+            with torch.autocast(DEVICE, AMP_DTYPE):
+                _l = nn.functional.cross_entropy(
+                    net(_x).reshape(-1, VOCAB).float(), _y.reshape(-1))
+            _l.backward()
+            model.zero_grad(set_to_none=True)
+        except Exception as e:
+            log(f"  DataParallel selftest failed ({e}) - single-GPU fallback")
+            net = model
     if optim8bit:
         import bitsandbytes as bnb
         opt = bnb.optim.AdamW8bit(model.parameters(), lr=LR, betas=(0.9, 0.98), weight_decay=0.01)
@@ -650,7 +666,7 @@ def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0,
         x, y = loader.next()
         x, y = x.to(DEVICE, non_blocking=True), y.to(DEVICE, non_blocking=True)
         with torch.autocast(DEVICE, AMP_DTYPE):
-            logits = model(x, use_ckpt=use_ckpt)
+            logits = net(x, use_ckpt=use_ckpt)
             loss = nn.functional.cross_entropy(
                 logits.reshape(-1, VOCAB).float(), y.reshape(-1)) / accum_n
         if SCALER is not None:
@@ -689,17 +705,17 @@ def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0,
                 t0, micros_win = time.time(), 0
             if step % VAL_EVERY == 0:
                 model.eval()
-                v = val_loss(model)
+                v = val_loss(net)
                 model.train()
                 log(f"  VAL step {step}: held-out loss {v:.3f}" if v is not None
                     else "  VAL skip: eval_u16.bin missing (run data/build_real.py)")
             if step % CKPT_EVERY == 0:
-                save_ckpt(model, opt, step, loss.item() * accum_n)
+                save_ckpt(net, opt, step, loss.item() * accum_n)
             if smoke and step >= 5:
                 log("  smoke PASS: 5 optimizer steps, loop + cosine + ckpt paths live")
                 break
     if ran:
-        save_ckpt(model, opt, step, loss.item() * accum_n)
+        save_ckpt(net, opt, step, loss.item() * accum_n)
     log("train done")
 
 
@@ -1255,5 +1271,5 @@ env = dict(os.environ)
 env["XAI_PACER"] = "off"
 env["XAI_AMP"] = "fp16"
 subprocess.run([sys.executable, "-u", W + "/train/loop.py", "--steps", "36610",
-                "--ckpt-on", "--batch", "4"], cwd=W, env=env)
+                "--ckpt-on", "--batch", "8"], cwd=W, env=env)
 print("=== session ended ===", flush=True)

@@ -188,7 +188,7 @@ env = dict(os.environ)
 env["XAI_PACER"] = "off"
 env["XAI_AMP"] = "fp16"
 subprocess.run([sys.executable, "-u", W + "/train/loop.py", "--steps", "36610",
-                "--ckpt-on", "--batch", "4"], cwd=W, env=env)
+                "--ckpt-on", "--batch", "8"], cwd=W, env=env)
 print("=== session ended ===", flush=True)
 '''
 out.append(body)
