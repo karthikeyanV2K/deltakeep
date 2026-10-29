@@ -13,13 +13,15 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--ckpt", default="X:/Ai/train/ckpts/latest.pt")
 ap.add_argument("--temp", type=float, default=0.8)
 ap.add_argument("--topk", type=int, default=40)
+ap.add_argument("--tok", default=os.environ.get(
+    "XAI_TOKENIZER", "X:/Ai/data/mmap/tokenizer-32k.json"))
 a = ap.parse_args()
 
-tok = Tokenizer.from_file("X:/Ai/data/mmap/tokenizer-32k.json")
+tok = Tokenizer.from_file(a.tok)
 m = DeltaKeepHybrid().cuda().eval()
 c = torch.load(a.ckpt, map_location="cpu", weights_only=False)
 m.load_state_dict(c["model"])
-print(f"DELTAKEEP loaded: {a.ckpt} (step {c['step']})")
+print(f"DELTAKEEP loaded: {a.ckpt} (step {c['step']}) | tokenizer: {a.tok}")
 print("O(1) context - feed files, ask, generate. /help for commands.")
 
 S = {"state": None, "acache": None, "pos": 0, "temp": a.temp, "topk": a.topk}
@@ -38,31 +40,32 @@ def ingest(ids):
     return lg
 
 
+def _pick(lg_row):
+    if S["temp"] <= 0.01:
+        return int(lg_row.argmax())
+    probs = torch.softmax(lg_row / S["temp"], -1)
+    if S["topk"] > 0 and S["topk"] < probs.shape[0]:
+        tk = torch.topk(probs, S["topk"])
+        mask = torch.zeros_like(probs)
+        mask[tk.indices] = tk.values
+        probs = mask / mask.sum()
+    return int(torch.multinomial(probs, 1))
+
+
 @torch.no_grad()
 def generate(n):
     out_ids = []
     t0 = time.time()
-    cur = int(lg_last[0].argmax())
+    cur = _pick(lg_last[0])
     for _ in range(n):
-        lg, S["state"], S["acache"] = m.step_token(cur, S["state"], S["acache"], S["pos"])
-        S["pos"] += 1
-        if S["temp"] <= 0.01:
-            cur = int(lg[0].argmax())
-        else:
-            probs = torch.softmax(lg[0] / S["temp"], -1)
-            if S["topk"] > 0 and S["topk"] < probs.shape[0]:
-                tk = torch.topk(probs, S["topk"])
-                mask = torch.zeros_like(probs)
-                mask[tk.indices] = tk.values
-                probs = mask / mask.sum()
-            cur = int(torch.multinomial(probs, 1))
         out_ids.append(cur)
         if cur == tok.token_to_id("[EOS]"):
             break
         piece = tok.decode([cur])
         print(piece, end="", flush=True)
-        if cur == 198 or piece.endswith("\n"):   # newline -> new line
-            pass
+        lg, S["state"], S["acache"] = m.step_token(cur, S["state"], S["acache"], S["pos"])
+        S["pos"] += 1
+        cur = _pick(lg[0])
     torch.cuda.synchronize()
     dt = time.time() - t0
     print(f"\n  [gen] {len(out_ids)} tok in {dt:.1f}s = {len(out_ids) / max(dt, 1e-9):.1f} tok/s")
