@@ -63,7 +63,14 @@ def save_ckpt(net, opt, step, loss):
 def load_latest(model, opt):
     ckpts = sorted(CKPT_DIR.glob("step_*.pt"), key=lambda p: int(p.stem.split("_")[1]))
     if not ckpts:
-        return 0
+        latest = CKPT_DIR / "latest.pt"
+        if latest.exists():
+            c = torch.load(str(latest), map_location="cpu", weights_only=False)
+            torch.save(c, str(CKPT_DIR / f"step_{c['step']}.pt"))
+            ckpts = [CKPT_DIR / f"step_{c['step']}.pt"]
+            log(f"  materialized latest.pt -> step_{c['step']}.pt")
+        else:
+            return 0
     c = torch.load(str(ckpts[-1]), map_location="cpu", weights_only=False)
     model.load_state_dict(c["model"])
     try:
