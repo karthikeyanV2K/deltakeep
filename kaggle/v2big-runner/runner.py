@@ -594,7 +594,14 @@ def save_ckpt(net, opt, step, loss):
 def load_latest(model, opt):
     ckpts = sorted(CKPT_DIR.glob("step_*.pt"), key=lambda p: int(p.stem.split("_")[1]))
     if not ckpts:
-        return 0
+        latest = CKPT_DIR / "latest.pt"
+        if latest.exists():
+            c = torch.load(str(latest), map_location="cpu", weights_only=False)
+            torch.save(c, str(CKPT_DIR / f"step_{c['step']}.pt"))
+            ckpts = [CKPT_DIR / f"step_{c['step']}.pt"]
+            log(f"  materialized latest.pt -> step_{c['step']}.pt")
+        else:
+            return 0
     c = torch.load(str(ckpts[-1]), map_location="cpu", weights_only=False)
     model.load_state_dict(c["model"])
     try:
@@ -1147,46 +1154,61 @@ os.environ["XAI_LR_MIN"] = "1.8e-5"
 
 import shutil as _sh
 
-# --- 1) CANONICAL TOKENIZER from dataset mount (always wins over prior output)
-INTOK = "/kaggle/input/deltakeep-canonical/tokenizer-32k.json"
-if not os.path.exists(INTOK):
-    print(f"input listing: {os.listdir('/kaggle/input')}", flush=True)
-if os.path.exists(INTOK):
-    _sh.copy(INTOK, W_MMAP + "/tokenizer-32k.json")
-    print("[kaggle] CANONICAL tokenizer from dataset mount", flush=True)
+# --- 1) input mounts + resolvers (shared chain dataset + self kernel output)
+INROOTS = [
+    ("/kaggle/input/deltakeep-chain-v18", ""),      # shared chain dataset (flat layout)
+    ("/kaggle/input/v2big-runner", "/ai"),          # self kernel output (nested ai/ layout)
+]
+def _src(rel):
+    for root, pre in INROOTS:
+        p = root + pre + rel
+        if os.path.exists(p):
+            return p
+    return None
+
+print("input listing:", os.listdir("/kaggle/input"), flush=True)
+INTOK_CANDS = [
+    "/kaggle/input/deltakeep-canonical/tokenizer-32k.json",   # canonical dataset (owner acct)
+    "/kaggle/input/deltakeep-chain-v18/tokenizer-32k.json",   # shared chain dataset
+]
+_intok = next((p for p in INTOK_CANDS if os.path.exists(p)), None)
+if _intok is None:
+    print("FATAL: no tokenizer source in mounts", flush=True)
+    sys.exit(1)
+_sh.copy(_intok, W_MMAP + "/tokenizer-32k.json")
+print(f"[kaggle] tokenizer from {_intok}", flush=True)
 TOK_HASH = hashlib.md5(open(W_MMAP + "/tokenizer-32k.json", "rb").read()).hexdigest()
 print(f"[kaggle] tokenizer md5: {TOK_HASH}", flush=True)
 with open(W_MMAP + "/canonical.flag", "w") as cf2:
-    cf2.write("1" if _sh and os.path.exists(
+    cf2.write("1" if os.path.exists(
         "/kaggle/input/deltakeep-canonical/tokenizer-32k.json") else "0")
 
-# --- 2) marker-guarded pulls from prior session output
-_marker_prev = "/kaggle/input/v2big-runner/ai/data/mmap/tok.marker"
-MATCH = (os.path.exists(_marker_prev)
-         and open(_marker_prev).read().strip() == TOK_HASH)
+# --- 2) marker-guarded pulls (chain dataset OR prior session output)
+_marker_prev = _src("/data/mmap/tok.marker")
+MATCH = bool(_marker_prev) and open(_marker_prev).read().strip() == TOK_HASH
 if not MATCH:
-    print("[kaggle] prior output tokenizer MISMATCH/different -> fresh corpus+ckpt",
+    print("[kaggle] prior state missing/tokenizer MISMATCH -> fresh corpus+ckpt",
           flush=True)
-for path_in, path_out, label in [
-    ("/kaggle/input/v2big-runner/latest.pt", W + "/train/ckpts/latest.pt", "ckpt"),
-    ("/kaggle/input/v2big-runner/ai/data/mmap/train_u16.bin",
-     W_MMAP + "/train_u16.bin", "corpus (2.4GB)"),
-]:
-    if MATCH and os.path.exists(path_in) and not os.path.exists(path_out):
-        _sh.copy(path_in, path_out)
-        print(f"[kaggle] pulled {label} from prior session", flush=True)
+else:
+    print("[kaggle] chain state MATCH -> resuming", flush=True)
 if MATCH:
-    for fin, fout, lab in [
-        ("/kaggle/input/v2big-runner/ai/data/mmap/eval_u16.bin",
-         W_MMAP + "/eval_u16.bin", "eval"),
-        ("/kaggle/input/v2big-runner/ai/data/mmap/carved.marker",
-         W_MMAP + "/carved.marker", "carved.marker"),
-        ("/kaggle/input/v2big-runner/ai/data/mmap/tok.marker",
-         W_MMAP + "/tok.marker", "tok.marker"),
-    ]:
-        if os.path.exists(fin) and not os.path.exists(fout):
-            _sh.copy(fin, fout)
-            print(f"[kaggle] pulled {lab} from prior session", flush=True)
+    _ckpt = _src("/train/ckpts/latest.pt")
+    if _ckpt and not os.path.exists(W + "/train/ckpts/latest.pt"):
+        _sh.copy(_ckpt, W + "/train/ckpts/latest.pt")
+        print("[kaggle] pulled ckpt (latest) from chain", flush=True)
+    _corpus = _src("/data/mmap/train_u16.bin")
+    if _corpus and not os.path.exists(W_MMAP + "/train_u16.bin"):
+        _sh.copy(_corpus, W_MMAP + "/train_u16.bin")
+        print("[kaggle] pulled corpus (2.3GB) from chain", flush=True)
+    for _name in ["eval_u16.bin", "carved.marker", "tok.marker"]:
+        _fin = _src("/data/mmap/" + _name)
+        _fout = W_MMAP + "/" + _name
+        if _fin and not os.path.exists(_fout):
+            _sh.copy(_fin, _fout)
+            print(f"[kaggle] pulled {_name} from chain", flush=True)
+    if not os.path.exists(W_MMAP + "/eval_u16.bin"):
+        print("FATAL: chain matched but eval missing", flush=True)
+        sys.exit(1)
 elif os.path.exists(W_MMAP + "/eval_u16.bin"):
     os.remove(W_MMAP + "/eval_u16.bin")
 

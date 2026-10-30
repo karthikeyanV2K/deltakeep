@@ -1,0 +1,1 @@
+{"title": "deltakeep chain state", "subtitle": "corpus tokenizer eval latest ckpt", "description": "DELTAKEEP training chain state: 1.2B-token corpus (u16), canonical 32k tokenizer, held-out eval, latest 305M ckpt (step 5680).", "isPrivate": true, "licenses": [{"name": "CC0-1.0"}], "collaborators": [{"username": "karthikeyanv2k", "role": "reader"}]}

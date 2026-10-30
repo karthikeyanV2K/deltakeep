@@ -1,1 +1,21 @@
-{"id": "family-acc1/v2big-runner", "code_file": "runner.py", "language": "python", "kernel_type": "script", "is_private": true, "enable_gpu": true, "accelerator": "nvidiaTeslaT4", "enable_tpu": false, "enable_internet": true, "dataset_sources": ["tomasbebra/tiny-stories-ds", "family-acc1/deltakeep-canonical"], "competition_sources": [], "kernel_sources": ["family-acc1/v2big-runner"], "model_sources": [], "title": "v2big runner"}
+{
+ "code_file": "runner.py",
+ "language": "python",
+ "kernel_type": "script",
+ "is_private": true,
+ "enable_gpu": true,
+ "accelerator": "nvidiaTeslaT4",
+ "enable_tpu": false,
+ "enable_internet": true,
+ "competition_sources": [],
+ "model_sources": [],
+ "title": "v2big runner",
+ "id": "karthikeyanv2k/v2big-runner",
+ "dataset_sources": [
+  "tomasbebra/tiny-stories-ds",
+  "family-acc1/deltakeep-chain-v18"
+ ],
+ "kernel_sources": [
+  "karthikeyanv2k/v2big-runner"
+ ]
+}
