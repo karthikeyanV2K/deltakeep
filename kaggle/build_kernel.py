@@ -64,24 +64,32 @@ os.environ["XAI_LR_MIN"] = "1.8e-5"
 
 import shutil as _sh
 
-# --- 1) input mounts + resolvers (shared chain dataset + self kernel output)
-INROOTS = [
-    ("/kaggle/input/deltakeep-chain-v18", ""),      # shared chain dataset (flat layout)
-    ("/kaggle/input/v2big-runner", "/ai"),          # self kernel output (nested ai/ layout)
-]
-def _src(rel):
-    for root, pre in INROOTS:
-        p = root + pre + rel
-        if os.path.exists(p):
-            return p
-    return None
+# --- 1) input mounts: index EVERYTHING under /kaggle/input by basename (layout-proof)
+def _build_index():
+    idx = {}
+    n = 0
+    for dirpath, dirnames, filenames in os.walk("/kaggle/input"):
+        dirnames.sort()
+        for fn in sorted(filenames):
+            if fn.endswith(".pyc") or fn == "__pycache__":
+                continue
+            idx.setdefault(fn, os.path.join(dirpath, fn))
+            n += 1
+            if n > 50000:
+                return idx
+    return idx
+IDX = _build_index()
+print("input index files:", len(IDX), flush=True)
+for k in sorted(IDX):
+    print("   ", k, "->", IDX[k], flush=True)
+def _src(name):
+    return IDX.get(name)
 
-print("input listing:", os.listdir("/kaggle/input"), flush=True)
 INTOK_CANDS = [
     "/kaggle/input/deltakeep-canonical/tokenizer-32k.json",   # canonical dataset (owner acct)
-    "/kaggle/input/deltakeep-chain-v18/tokenizer-32k.json",   # shared chain dataset
+    None,                                                      # fallback: walk index
 ]
-_intok = next((p for p in INTOK_CANDS if os.path.exists(p)), None)
+_intok = next((p for p in INTOK_CANDS if p and os.path.exists(p)), _src("tokenizer-32k.json"))
 if _intok is None:
     print("FATAL: no tokenizer source in mounts", flush=True)
     sys.exit(1)
@@ -94,7 +102,7 @@ with open(W_MMAP + "/canonical.flag", "w") as cf2:
         "/kaggle/input/deltakeep-canonical/tokenizer-32k.json") else "0")
 
 # --- 2) marker-guarded pulls (chain dataset OR prior session output)
-_marker_prev = _src("/data/mmap/tok.marker")
+_marker_prev = _src("tok.marker")
 MATCH = bool(_marker_prev) and open(_marker_prev).read().strip() == TOK_HASH
 if not MATCH:
     print("[kaggle] prior state missing/tokenizer MISMATCH -> fresh corpus+ckpt",
@@ -102,16 +110,16 @@ if not MATCH:
 else:
     print("[kaggle] chain state MATCH -> resuming", flush=True)
 if MATCH:
-    _ckpt = _src("/train/ckpts/latest.pt")
+    _ckpt = _src("latest.pt")
     if _ckpt and not os.path.exists(W + "/train/ckpts/latest.pt"):
         _sh.copy(_ckpt, W + "/train/ckpts/latest.pt")
         print("[kaggle] pulled ckpt (latest) from chain", flush=True)
-    _corpus = _src("/data/mmap/train_u16.bin")
+    _corpus = _src("train_u16.bin")
     if _corpus and not os.path.exists(W_MMAP + "/train_u16.bin"):
         _sh.copy(_corpus, W_MMAP + "/train_u16.bin")
         print("[kaggle] pulled corpus (2.3GB) from chain", flush=True)
     for _name in ["eval_u16.bin", "carved.marker", "tok.marker"]:
-        _fin = _src("/data/mmap/" + _name)
+        _fin = _src(_name)
         _fout = W_MMAP + "/" + _name
         if _fin and not os.path.exists(_fout):
             _sh.copy(_fin, _fout)
@@ -126,7 +134,7 @@ import build_real
 TOK = Path(W_MMAP + "/tokenizer-32k.json")
 build_real.TOK_PATH = TOK          # patch BEFORE any save; global resolved at save time
 
-STORY_TXT = "/kaggle/input/tiny-stories-ds/TinyStoriesV3-GPT4-train.txt"
+STORY_TXT = _src("TinyStoriesV3-GPT4-train.txt") or "/kaggle/input/tiny-stories-ds/TinyStoriesV3-GPT4-train.txt"
 if os.path.exists(STORY_TXT):
     def kaggle_stories_iter(max_stories=None):
         n = 0
