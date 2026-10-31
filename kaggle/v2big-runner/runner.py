@@ -1157,16 +1157,19 @@ import shutil as _sh
 # --- 1) input mounts: index EVERYTHING under /kaggle/input by basename (layout-proof)
 def _build_index():
     idx = {}
-    n = 0
-    for dirpath, dirnames, filenames in os.walk("/kaggle/input"):
-        dirnames.sort()
-        for fn in sorted(filenames):
-            if fn.endswith(".pyc") or fn == "__pycache__":
-                continue
-            idx.setdefault(fn, os.path.join(dirpath, fn))
-            n += 1
-            if n > 50000:
-                return idx
+    def walk(root):
+        n = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames.sort()
+            for fn in sorted(filenames):
+                if fn.endswith(".pyc"):
+                    continue
+                idx.setdefault(fn, os.path.join(dirpath, fn))
+                n += 1
+                if n > 50000:
+                    return
+    walk("/kaggle/input/datasets/family-acc1/deltakeep-chain-v18")  # chain state wins
+    walk("/kaggle/input")                                            # everything else
     return idx
 IDX = _build_index()
 print("input index files:", len(IDX), flush=True)

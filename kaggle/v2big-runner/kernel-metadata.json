@@ -10,12 +10,13 @@
  "competition_sources": [],
  "model_sources": [],
  "title": "v2big runner",
- "id": "karthikeyanv2k/v2big-runner",
+ "id": "family-acc1/v2big-runner",
  "dataset_sources": [
   "tomasbebra/tiny-stories-ds",
+  "family-acc1/deltakeep-canonical",
   "family-acc1/deltakeep-chain-v18"
  ],
  "kernel_sources": [
-  "karthikeyanv2k/v2big-runner"
+  "family-acc1/v2big-runner"
  ]
 }
