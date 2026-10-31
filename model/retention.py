@@ -75,49 +75,58 @@ class Retention(nn.Module):
         return q, k, v, a, b
 
     def forward(self, x, state=None):
-        """x (B,T,D) -> y (B,T,D), S_next (B,H,dh,dh) fp32. No global TxT ever."""
+        """x (B,T,D) -> y (B,T,D), S_next (B,H,dh,dh) fp32. No global TxT ever.
+        Segmented into 512-token blocks with explicit state carry - block sizes
+        mirror the prefill path exactly (incl. short tail chunks) and _proj runs
+        per segment so the cuBLAS GEMM M-dim matches, keeping parity at the
+        quantization floor of the fp16 intra path instead of worse."""
         B, T, D = x.shape
-        H, dh, C = self.n_heads, self.d_head, self.chunk
-        q, k, v, a, b = self._proj(x)
+        H, dh, C, R = self.n_heads, self.d_head, self.chunk, 512
         S = (torch.zeros(B, H, dh, dh, device=x.device, dtype=torch.float32)
              if state is None else state.float())
-        pad = (-T) % C
-        if pad:
-            q = nn.functional.pad(q, (0, 0, 0, 0, 0, pad))
-            k = nn.functional.pad(k, (0, 0, 0, 0, 0, pad))
-            v = nn.functional.pad(v, (0, 0, 0, 0, 0, pad))
-            a = nn.functional.pad(a, (0, 0, 0, pad))          # 3-D (B,T,H): pad T dim
-            b = nn.functional.pad(b, (0, 0, 0, pad))
-        Tp = T + pad
-        cs = a.clamp_min(1e-6).log().cumsum(dim=1)          # (B,Tp,H) global log-cumsum
-        out = torch.empty(B, Tp, H, dh, device=x.device, dtype=torch.float32)
+        padG = (-T) % C
+        out = torch.empty(B, T + padG, H, dh, device=x.device, dtype=torch.float32)
         tril = torch.tril(torch.ones(C, C, device=x.device, dtype=torch.bool))
+        fp64_zero = torch.zeros(B, H, device=x.device, dtype=torch.float64)
         with torch.autocast(device_type=x.device.type, enabled=False):   # state math stays fp32
-            for s in range(0, Tp, C):
-                e = s + C
-                base = cs[:, s - 1] if s > 0 else torch.zeros(B, H, device=x.device)
-                lc = cs[:, s:e] - base.unsqueeze(1)              # (B,C,H) chunk-local log-cumsum
-                qh = q[:, s:e].permute(0, 2, 1, 3)               # (B,H,C,dh)
-                kh = k[:, s:e].permute(0, 2, 1, 3)
-                vh = v[:, s:e].permute(0, 2, 1, 3)
-                ah = lc.permute(0, 2, 1).exp()                   # (B,H,C) decay chunkstart->j
-                bh = b[:, s:e].permute(0, 2, 1)                  # (B,H,C)
-                # V6 TUNING: att+intra in fp16 (T4/3050 tensor cores 8x fp32;
-                # q,k are l2-normalized -> |att|<=1, fp16-safe). State math fp32.
-                qh16 = qh.to(torch.float16)
-                kh16 = kh.to(torch.float16)
-                vh16 = vh.to(torch.float16)
-                att = torch.matmul(qh16, kh16.transpose(-1, -2)).float()  # (B,H,C,C)
-                Dm = lc.permute(0, 2, 1).unsqueeze(-1) - lc.permute(0, 2, 1).unsqueeze(-2)
-                A = torch.exp(Dm.masked_fill(~tril, -1e4))        # mask BEFORE exp: inf*0=NaN otherwise
-                M = (att * A * bh.unsqueeze(-2)).to(torch.float16)
-                intra = torch.matmul(M, vh16).float()             # (B,H,C,dh)
-                inter = torch.matmul(qh * ah.unsqueeze(-1), S)    # carried state, decayed to j (fp32)
-                out[:, s:e] = (intra + inter).permute(0, 2, 1, 3)
-                tot = lc.permute(0, 2, 1)[:, :, -1].exp().unsqueeze(-1).unsqueeze(-1)
-                wi = (bh * (lc.permute(0, 2, 1)[:, :, -1].unsqueeze(-1)
-                            - lc.permute(0, 2, 1)).exp()).unsqueeze(-1)   # (B,H,C,1) <= b_i
-                S = tot * S + torch.matmul((kh * wi).transpose(-1, -2), vh)   # (B,H,dh,dh) fp32
+            for seg in range(0, T, R):
+                e = min(seg + R, T)
+                q, k, v, a, b = self._proj(x[:, seg:e])                  # M-dim == prefill path
+                Tq = e - seg
+                pad = (-Tq) % C
+                if pad:
+                    q = nn.functional.pad(q, (0, 0, 0, 0, 0, pad))
+                    k = nn.functional.pad(k, (0, 0, 0, 0, 0, pad))
+                    v = nn.functional.pad(v, (0, 0, 0, 0, 0, pad))
+                    a = nn.functional.pad(a, (0, 0, 0, pad))           # 3-D (B,T,H): pad T dim
+                    b = nn.functional.pad(b, (0, 0, 0, pad))
+                Tp = Tq + pad
+                cs = a.clamp_min(1e-6).log().cumsum(dim=1, dtype=torch.float64)
+                for s in range(0, Tp, C):
+                    e2 = s + C
+                    base = cs[:, s - 1] if s > 0 else fp64_zero
+                    lc = (cs[:, s:e2] - base.unsqueeze(1)).float()     # (B,C,H)
+                    qh = q[:, s:e2].permute(0, 2, 1, 3)                # (B,H,C,dh)
+                    kh = k[:, s:e2].permute(0, 2, 1, 3)
+                    vh = v[:, s:e2].permute(0, 2, 1, 3)
+                    ah = lc.permute(0, 2, 1).exp()                     # (B,H,C) decay chunkstart->j
+                    bh = b[:, s:e2].permute(0, 2, 1)                   # (B,H,C)
+                    # V6 TUNING: att+intra in fp16 (T4/3050 tensor cores 8x fp32;
+                    # q,k are l2-normalized -> |att|<=1, fp16-safe). State math fp32.
+                    qh16 = qh.to(torch.float16)
+                    kh16 = kh.to(torch.float16)
+                    vh16 = vh.to(torch.float16)
+                    att = torch.matmul(qh16, kh16.transpose(-1, -2)).float()  # (B,H,C,C)
+                    Dm = lc.permute(0, 2, 1).unsqueeze(-1) - lc.permute(0, 2, 1).unsqueeze(-2)
+                    A = torch.exp(Dm.masked_fill(~tril, -1e4))        # mask BEFORE exp: inf*0=NaN otherwise
+                    M = (att * A * bh.unsqueeze(-2)).to(torch.float16)
+                    intra = torch.matmul(M, vh16).float()             # (B,H,C,dh)
+                    inter = torch.matmul(qh * ah.unsqueeze(-1), S)    # carried state, decayed to j (fp32)
+                    out[:, seg + s:seg + e2] = (intra + inter).permute(0, 2, 1, 3)
+                    tot = lc.permute(0, 2, 1)[:, :, -1].exp().unsqueeze(-1).unsqueeze(-1)
+                    wi = (bh * (lc.permute(0, 2, 1)[:, :, -1].unsqueeze(-1)
+                                - lc.permute(0, 2, 1)).exp()).unsqueeze(-1)   # (B,H,C,1) <= b_i
+                    S = tot * S + torch.matmul((kh * wi).transpose(-1, -2), vh)   # (B,H,dh,dh) fp32
             out = out[:, :T].reshape(B, T, D)
             g = torch.sigmoid(self.gate_o(x).float())
             y = self.norm(self.out(out * g))            # output path fp32 too: kills ULP cascade

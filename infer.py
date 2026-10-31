@@ -30,8 +30,8 @@ S = {"state": None, "acache": None, "pos": 0, "temp": a.temp, "topk": a.topk}
 @torch.no_grad()
 def ingest(ids):
     t0 = time.time()
-    lg, S["state"], S["acache"], p = m.prefill(ids, S["state"], S["acache"])
-    S["pos"] += p                                  # prefill returns THIS-call count only
+    lg, S["state"], S["acache"], p = m.prefill(ids, S["state"], S["acache"], S["pos"])
+    S["pos"] = p                                      # prefill now returns ABSOLUTE pos
     torch.cuda.synchronize()
     dt = time.time() - t0
     vram = torch.cuda.memory_allocated() / 1e9

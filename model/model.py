@@ -23,9 +23,13 @@ WINDOW = 512
 VOCAB = 32000
 
 
-def rope_cache(T, dh, device, base=10000.0):
+def rope_cache(pos0, T, dh, device, base=10000.0):
+    """cos/sin rows for absolute positions [pos0, pos0+T): O(T) build.
+    FIX: the old signature built a full O(pos0+T) table then sliced
+    [pos0:pos0+T] - an O(pos) alloc on EVERY decode step / prefill chunk,
+    which breaks constant-cost ingest over 100k+-token streams."""
     inv = 1.0 / (base ** (torch.arange(0, dh, 2, device=device, dtype=torch.float32) / dh))
-    t = torch.arange(T, device=device, dtype=torch.float32)
+    t = torch.arange(pos0, pos0 + T, device=device, dtype=torch.float32)
     freqs = torch.outer(t, inv)
     return torch.cos(freqs), torch.sin(freqs)          # (T, dh/2)
 
@@ -54,14 +58,16 @@ class LocalAttn(nn.Module):
         B, T, D = x.shape
         qkv = self.qkv(x).view(B, T, 3, self.n_heads, self.d_head).permute(2, 0, 3, 1, 4)
         q, k, v = qkv[0].float(), qkv[1].float(), qkv[2]
-        cos, sin = rope_cache(T, self.d_head, x.device)
+        cos, sin = rope_cache(0, T, self.d_head, x.device)
         out = torch.empty(B, self.n_heads, T, self.d_head, device=x.device, dtype=x.dtype)
         for s in range(0, T, self.window):
             e = min(s + self.window, T)
             ks = max(0, s - self.window)
             qs = apply_rope(q[:, :, s:e], cos[s:e], sin[s:e]).to(x.dtype)
             kk = apply_rope(k[:, :, ks:e], cos[ks:e], sin[ks:e]).to(x.dtype)
-            o = F.scaled_dot_product_attention(qs, kk, v[:, :, ks:e], is_causal=True)
+            Tq, Tk = e - s, e - ks
+            mask = torch.ones(Tq, Tk, dtype=torch.bool, device=x.device).tril(diagonal=Tk - Tq)
+            o = F.scaled_dot_product_attention(qs, kk, v[:, :, ks:e], attn_mask=mask)
             out[:, :, s:e] = o
         out = out.permute(0, 2, 1, 3).reshape(B, T, D)
         return self.norm(self.out(out))
@@ -74,9 +80,9 @@ class LocalAttn(nn.Module):
         q = qkv[:, 0, 0].float()          # (B,1,3,H,dh): dim1=T=1, dim2=slot
         k = qkv[:, 0, 1].float()
         v = qkv[:, 0, 2]
-        cos, sin = rope_cache(pos + 1, self.d_head, x_t.device)
-        q = apply_rope(q.unsqueeze(2), cos[pos:pos + 1], sin[pos:pos + 1]).squeeze(2).to(v.dtype)
-        k = apply_rope(k.unsqueeze(2), cos[pos:pos + 1], sin[pos:pos + 1]).squeeze(2).to(v.dtype)
+        cos, sin = rope_cache(pos, 1, self.d_head, x_t.device)
+        q = apply_rope(q.unsqueeze(2), cos, sin).squeeze(2).to(v.dtype)
+        k = apply_rope(k.unsqueeze(2), cos, sin).squeeze(2).to(v.dtype)
         k = k.unsqueeze(2)
         v = v.unsqueeze(2)
         if kv is not None:
@@ -95,9 +101,9 @@ class LocalAttn(nn.Module):
         B, T, _ = x.shape
         qkv = self.qkv(x).view(B, T, 3, self.n_heads, self.d_head).permute(2, 0, 3, 1, 4)
         q, k, v = qkv[0].float(), qkv[1].float(), qkv[2]
-        cos, sin = rope_cache(pos0 + T, self.d_head, x.device)
-        q = apply_rope(q, cos[pos0:pos0 + T], sin[pos0:pos0 + T]).to(v.dtype)
-        k = apply_rope(k, cos[pos0:pos0 + T], sin[pos0:pos0 + T]).to(v.dtype)
+        cos, sin = rope_cache(pos0, T, self.d_head, x.device)
+        q = apply_rope(q, cos, sin).to(v.dtype)
+        k = apply_rope(k, cos, sin).to(v.dtype)
         if kv is not None:
             k = torch.cat([kv[0], k], dim=2)
             v = torch.cat([kv[1], v], dim=2)
@@ -195,15 +201,19 @@ class DeltaKeepHybrid(nn.Module):
         logits = self.head(self.norm(x))
         return logits[:, 0], ns, nc
 
-    def prefill(self, ids, states=None, attn_cache=None):
+    def prefill(self, ids, states=None, attn_cache=None, pos0=0):
         """Fast context ingestion: 512-token chunks seed retention states AND
         attn window caches (~40x faster than step_token loop, same O(1) result).
+        pos0 = absolute stream position of ids[0]; thread the RETURNED pos into
+        the next prefill call, otherwise cached k (rotated at old positions)
+        mis-aligns against re-based q/k and attention between calls scrambles.
         Returns (last_logits, states, attn_cache, pos)."""
         B, T = ids.shape
         assert B == 1, "prefill is single-stream"
         states = list(states) if states is not None else [None] * len(self.blocks)
         acache = list(attn_cache) if attn_cache is not None else [None] * len(self.blocks)
-        pos, C = 0, 512
+        pos = pos0
+        C = 512
         with torch.autocast(ids.device.type, torch.bfloat16):
             for s in range(0, T, C):
                 e = min(s + C, T)
