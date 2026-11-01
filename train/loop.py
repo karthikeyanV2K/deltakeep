@@ -132,6 +132,12 @@ def train(max_steps=1000, smoke=False, use_ckpt=False, optim8bit=False, batch=0,
         opt = torch.optim.AdamW(model.parameters(), lr=LR, betas=(0.9, 0.98), weight_decay=0.01)
         log("  optimizer: AdamW fp32 states (--optim8bit for v2 long runs)")
     step = load_latest(model, opt)
+    min_resume = int(os.environ.get("XAI_MIN_RESUME", "0") or 0)
+    if min_resume and step < min_resume:
+        log(f"FATAL: resumed step {step} < XAI_MIN_RESUME {min_resume} - "
+            f"stale/broken chain state; aborting instead of re-treading "
+            f"{(min_resume - step) * 32768 / 1e9:.2f}B tokens")
+        sys.exit(1)
     loader = MmapBatch(batch=batch)
     if loader.arr is None:
         log("  WARNING: train_u16.bin missing - random-id smoke data (run data/build_real.py)")
