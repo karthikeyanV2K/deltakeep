@@ -162,6 +162,10 @@ def main() -> None:
         return
 
     rest = [a for a in args.args if a != "--"]
+    # argparse.REMAINDER swallows anything after the first positional, so a
+    # trailing --i-have-permission ends up INSIDE rest. Strip it here.
+    permission = args.i_have_permission or ("--i-have-permission" in rest)
+    rest = [a for a in rest if a != "--i-have-permission"]
     if not rest:
         ap.error("give an account and a command, e.g. "
                  "`python scripts/kag.py main kernels list`")
@@ -175,7 +179,7 @@ def main() -> None:
     is_write = any(c.lower() in WRITE_WORDS for c in cmd)
     owner = ACCOUNTS[alias][2]
     if is_write and owner != "the author (project owner)":
-        if not args.i_have_permission:
+        if not permission:
             raise SystemExit(
                 f"'{alias}' is {ACCOUNTS[alias][1]}, which belongs to {owner}.\n"
                 f"Writing to it with someone else's project is their owner's\n"
