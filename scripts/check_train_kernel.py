@@ -1,0 +1,184 @@
+"""Verify a generated Kaggle training kernel ACTUALLY RUNS, not just parses.
+
+WHY THIS IS A SEPARATE GATE
+----------------------------
+The generated kernels are ~33 KB of inlined Python. They parse. But three
+real bugs have already hit this project from code that PARSED FINE:
+
+  1. `from __future__ import annotations` in an inlined module
+     -> SyntaxError at import time
+  2. `from retention import ...` when retention was supposed to be inlined
+     -> ModuleNotFoundError on Kaggle (the file is not there)
+  3. `sys.path.insert(0, "X:/Ai/model")` -> a Windows path in a Linux kernel
+     -> the import silently resolves to nothing
+
+So we EXECUTE the generated kernel's model-building and data-planning code
+against a local corpus, with the Kaggle-specific parts stubbed. If the
+inlined code has a broken import or a config mistake, it fails HERE, not
+after a 10-minute Kaggle queue.
+
+WHAT WE CHECK
+-------------
+  K1  the kernel parses
+  K2  it has NO disk imports (retention, seat, model, dataset)
+  K3  it has NO future imports
+  K4  it has NO Windows paths
+  K5  it builds the model and the seat module
+  K6  the seat kill switch passes (for the seat arm)
+  K7  it computes the mix-preserving plan against a real corpus
+
+Run:
+    py -3.13 scripts/check_train_kernel.py kaggle/dk-pretrain-seat/kernel.py
+    py -3.13 scripts/check_train_kernel.py --all
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import re
+import sys
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+FORBIDDEN_IMPORTS = [
+    "from retention import", "from seat import", "from model import",
+    "from dataset import", "from sft_masking import", "from budget import",
+]
+WINDOWS_PATH = re.compile(r"[A-Za-z]:[/\\]")
+
+
+def check_code(path: Path) -> dict:
+    R = {"kernel": str(path), "gates": {}}
+    src = path.read_text(encoding="utf-8")
+
+    # K1 parses
+    try:
+        ast.parse(src)
+        R["gates"]["K1_parses"] = True
+    except SyntaxError as e:
+        R["gates"]["K1_parses"] = False
+        R["parse_error"] = f"{e.msg} at line {e.lineno}"
+        return R
+
+    # K2 no disk imports
+    bad = [i for i in FORBIDDEN_IMPORTS if i in src]
+    R["gates"]["K2_no_disk_imports"] = not bad
+    R["disk_imports_found"] = bad
+
+    # K3 no future imports
+    R["gates"]["K3_no_future_imports"] = "from __future__" not in src
+
+    # K4 no Windows paths
+    wp = WINDOWS_PATH.findall(src)
+    R["gates"]["K4_no_windows_paths"] = not wp
+    R["windows_paths_found"] = wp[:5]
+
+    # K5/K6/K7: EXECUTE the model-building part
+    # we cut the kernel at the "MAIN" marker and run everything above it,
+    # then call the pieces we want
+    try:
+        head = src.split("# MAIN")[0]
+        # the head contains the template's module-level code (imports, the
+        # constants, the classes). We exec it with torch available.
+        import numpy as np
+        import torch
+        import torch.nn as nn
+        mod = types.ModuleType("kernel_head")
+        mod.__dict__["__file__"] = str(path)
+        exec(compile(head, str(path), "exec"), mod.__dict__)
+
+        has_model = "DeltaKeepHybrid" in mod.__dict__
+        has_seat = "SeatAddress" in mod.__dict__
+        has_plan = "make_plan" in mod.__dict__
+        R["gates"]["K5_definitions_present"] = has_model and has_seat and has_plan
+        R["defs"] = {"model": has_model, "seat": has_seat, "plan": has_plan}
+
+        # build the model
+        model_cls = mod.__dict__.get("DeltaKeepHybrid")
+        if model_cls:
+            m = model_cls()
+            n = sum(p.numel() for p in m.parameters())
+            R["params_m"] = round(n / 1e6, 1)
+            R["gates"]["K5b_model_builds"] = n > 50_000_000
+
+            # K6 the seat kill switch
+            seat_cls = mod.__dict__.get("SeatAddress")
+            if seat_cls:
+                m2 = model_cls(seat=True)
+                s = m2.seat
+                s.set_digit_ids(list(range(16, 26)), vocab_size=32000)
+                ids = torch.randint(0, 32000, (2, 64))
+                with torch.no_grad():
+                    s.seat_scale.zero_()
+                    a = m2(ids)[0]
+                    orig = s.forward
+                    s.forward = lambda emb, _ids: emb
+                    b = m2(ids)[0]
+                    s.forward = orig
+                d = (a - b).abs().max().item()
+                R["gates"]["K6_seat_kill_switch"] = d == 0.0
+                R["seat_kill_diff"] = d
+
+        # K7 the plan against a real corpus
+        plan_fn = mod.__dict__.get("make_plan")
+        corpus = ROOT / "data" / "v3_smoke"
+        if plan_fn and corpus.is_dir():
+            p = plan_fn(corpus, 178_416_000)
+            total = sum(v["tokens_budget"] for v in p.values())
+            R["plan_sources"] = len(p)
+            R["plan_total"] = total
+            R["gates"]["K7_plan_computes"] = len(p) > 0 and total > 0
+
+    except Exception as e:
+        import traceback
+        R["exec_error"] = f"{type(e).__name__}: {e}"
+        R["exec_trace"] = traceback.format_exc()[-800:]
+        R["gates"]["K5_definitions_present"] = False
+
+    R["PASS"] = all(R["gates"].values())
+    return R
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("kernel", nargs="?", default="")
+    ap.add_argument("--all", action="store_true")
+    a = ap.parse_args()
+
+    paths = []
+    if a.all:
+        paths = sorted((ROOT / "kaggle").glob("dk-*/kernel.py"))
+    elif a.kernel:
+        paths = [Path(a.kernel)]
+
+    if not paths:
+        print("no kernels to check")
+        sys.exit(1)
+
+    all_ok = True
+    for p in paths:
+        R = check_code(p)
+        all_ok = all_ok and R["PASS"]
+        print("=" * 72)
+        print(p.name)
+        print("=" * 72)
+        for k, v in R["gates"].items():
+            print(f"  {k:28s} {'PASS' if v else 'FAIL'}")
+        for k in ("params_m", "seat_kill_diff", "plan_sources", "plan_total",
+                  "disk_imports_found", "windows_paths_found", "parse_error",
+                  "exec_error"):
+            if k in R:
+                print(f"  {k}: {R[k]}")
+        if "exec_trace" in R:
+            print(R["exec_trace"])
+        print(f"  => {'PASS' if R['PASS'] else 'FAIL'}")
+        print()
+
+    print(f"ALL KERNELS {'PASS' if all_ok else 'FAILED'}")
+    sys.exit(0 if all_ok else 1)
+
+
+if __name__ == "__main__":
+    main()
