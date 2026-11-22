@@ -16,12 +16,28 @@ returned after the FIRST dataset that yielded, so it only ever produced
 instructions instead of 15%, and the SFT stage would have had almost nothing
 to learn from.
 
-THE FIX: use ALL THREE sources, and keep going until the token target is met.
-    1. HuggingFaceH4/no_robots      - 9,499 human-written, curated
-    2. teknium/OpenHermes-2.5       - 1M synthetic+human, very large
-    3. sahil2801/CodeAlpaca-20k     - 20k code-focused (matches our goal)
-All three were verified reachable. The code-focused one matters: our target
-is a CODING assistant, so the mix must be code-heavy, not prose-heavy.
+THE CODE-SHARE PROBLEM (measured 2026-11-22)
+---------------------------------------------
+Our target is a CODING assistant. Measured code-line fraction of each
+source (scripts/measure_code_share.py, 1,500 pairs each):
+
+    no_robots      3.7% code   (9,499 pairs, human-written)
+    OpenHermes    16.9% code   (1M pairs, has a "coding" category)
+    CodeAlpaca    49.1% code   (20k pairs, PURE code)
+
+Consuming sources in ORDER until the token target is met would let
+OpenHermes's 1M pairs satisfy the whole target on their own, and
+CodeAlpaca would never be reached. The result would be a PROSE assistant,
+and the corpus gate would not notice — it checks token counts, not the
+code/prose ratio.
+
+So the loader uses PER-SOURCE TOKEN BUDGETS, not a source order:
+    no_robots      15% of the instruction budget  (quality, human-written)
+    openhermes     45% of the budget, CODING CATEGORY ONLY  (the good stuff)
+    codealpaca     40% of the budget  (pure code)
+
+And the builder VERIFIES the resulting code share, failing the build if it
+falls below the threshold.
 
 FALLBACK: a deterministic template generator that produces thousands of
 varied pairs (code + explanation + reasoning) so a build NEVER ships without
@@ -54,6 +70,17 @@ SPECS = [
     ("sahil2801/CodeAlpaca-20k", None, "instruction", "codealpaca"),
 ]
 
+# PER-SOURCE SHARE of the instruction token budget. These are deliberate,
+# not accidental: see the code-share table in the module docstring.
+SOURCE_SHARES = {
+    "no_robots": 0.15,     # human-written quality anchor
+    "openhermes": 0.45,    # only its "coding" category
+    "codealpaca": 0.40,    # pure code
+}
+
+# OpenHermes categories we accept for the "coding" slice
+OPENHERMES_CATEGORIES = {"coding", "code"}
+
 
 def format_pair(prompt: str, completion: str) -> str:
     return f"{INSTRUCTION_MARK}{prompt.strip()}\n{MARKER}{completion.strip()}\n"
@@ -61,32 +88,52 @@ def format_pair(prompt: str, completion: str) -> str:
 
 def iter_dataset(max_docs: int | None = None,
                  want_tokens: int | None = None,
-                 tok=None) -> Iterator[tuple[str, str, str]]:
+                 tok=None,
+                 source_shares: dict | None = None,
+                 min_code_frac: float = 0.0) -> Iterator[tuple[str, str, str]]:
     """Yield (prompt, completion, source_name).
 
-    Uses ALL THREE real sources, in order, until the token target is met.
-    `want_tokens` + `tok` are how the corpus builder asks for enough
-    instruction data to hit its share of the mix; without them this yields
-    every pair from every source that works.
+    Uses ALL THREE real sources with PER-SOURCE TOKEN BUDGETS, so a huge
+    source cannot crowd out a small but important one.
+
+    `want_tokens` + `tok` tell the loader how much instruction data the
+    corpus builder needs. `source_shares` overrides the default per-source
+    split. `min_code_frac` filters out pairs whose completion does not look
+    like code — this is what makes the mix code-heavy rather than merely
+    large.
 
     If no real source is reachable, falls back to the deterministic
     generator so a build NEVER ships without instruction data.
     """
+    shares = dict(source_shares or SOURCE_SHARES)
     got = 0
     real_yielded = 0
 
     for name, cfg, split_key, tag in SPECS:
+        budget = None
+        if want_tokens is not None and tok is not None:
+            budget = int(want_tokens * shares.get(tag, 0.0))
+            if budget <= 0:
+                continue
         try:
             from datasets import load_dataset
             ds = load_dataset(name, cfg, split="train", streaming=True)
         except Exception:
             continue
 
+        src_got = 0
         n = 0
         try:
             for ex in ds:
+                # category filter for OpenHermes (keeps only the code slice)
+                if tag == "openhermes":
+                    cat = (ex.get("category") or "").lower()
+                    if cat and cat not in OPENHERMES_CATEGORIES:
+                        continue
                 p, c = _extract(ex, split_key)
                 if not p or not c:
+                    continue
+                if min_code_frac > 0 and not _looks_like_code(c, min_code_frac):
                     continue
                 yield p, c, tag
                 n += 1
@@ -94,7 +141,11 @@ def iter_dataset(max_docs: int | None = None,
                 if max_docs is not None and real_yielded >= max_docs:
                     return
                 if want_tokens is not None and tok is not None:
-                    got += len(tok.encode(format_pair(p, c)).ids) + 1
+                    t = len(tok.encode(format_pair(p, c)).ids) + 1
+                    got += t
+                    src_got += t
+                    if budget is not None and src_got >= budget:
+                        break
                     if got >= want_tokens:
                         return
         except Exception:
@@ -104,6 +155,20 @@ def iter_dataset(max_docs: int | None = None,
 
     # only reach here if every real source failed
     yield from _fallback(max_docs)
+
+
+def _looks_like_code(text: str, min_frac: float) -> bool:
+    """Does this completion contain enough code to count as a code example?"""
+    try:
+        from code_hints import code_line_fraction
+    except ImportError:
+        # when this module is INLINED into a Kaggle kernel, code_hints may be
+        # a sibling module rather than an importable package member
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from code_hints import code_line_fraction
+    return code_line_fraction(text) >= min_frac
 
 
 def _extract(ex: dict, split_key: str) -> tuple[str, str]:

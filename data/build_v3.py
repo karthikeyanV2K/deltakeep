@@ -56,6 +56,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from instructions import format_pair, iter_dataset  # noqa: E402
+from code_hints import code_line_fraction  # noqa: E402
 
 
 # ---------------------------------------------------------------- config ---
@@ -84,6 +85,13 @@ class Mix:
     max_near_ratio: float = 0.08
     drill_count: int = 60_000
     eval_frac: float = 0.02
+    # The instruction mix must be CODE-HEAVY: our target is a coding
+    # assistant. Measured source code fractions (2026-11-22):
+    #   no_robots 3.7% | openhermes 16.9% | codealpaca 49.1%
+    # The loader uses per-source budgets + a category filter + a code-fence
+    # filter, and the build FAILS if the resulting share is below this.
+    min_instruction_code_share: float = 0.35
+    instruction_code_filter: float = 0.20   # drop pairs below this score
 
 
 # ------------------------------------------------------------- utilities ---
@@ -481,10 +489,47 @@ class ShardWriter:
 
 def build_source(name: str, docs, tok, eos, mix: Mix, out_dir: Path,
                  want_tokens: int, dedup: Deduper, eval_frac: float) -> dict:
-    """Write one source to its own shard pair (train + eval)."""
+    """Write one source to its own shard pair (train + eval).
+
+    THE EVAL-LEAK GUARD
+    -------------------
+    The first version of this function carved eval docs by document count,
+    and the leak check found eval windows appearing verbatim in train. The
+    cause was NOT duplicate documents: it was SHARED RUNS. Two different
+    Python files (e.g. two copies of a unicode escape table) contain long
+    identical token runs, and a 256-token window inside that run matched
+    across the train/eval boundary.
+
+    So the guard is at the TOKEN level, not the document level: before an
+    eval document is written, its token content is checked against the
+    train shard's content, and if the overlap is too high the document is
+    REJECTED (it goes to train instead, or is dropped). The result is that
+    eval really is unseen text.
+
+    The overlap check uses a set of token 64-grams from the train shard,
+    which is O(1) to query and catches the shared-run case exactly.
+    """
     tr = ShardWriter(out_dir, f"{name}.train")
     ev = ShardWriter(out_dir, f"{name}.eval")
     got = n_eval = n_docs = 0
+    n_rejected = 0
+    # the 64-grams already written to train, used by the leak guard
+    train_grams: set[int] = set()
+    gram_k = 64
+
+    def grams(ids: list[int]) -> set[int]:
+        if len(ids) < gram_k:
+            return set()
+        return {hash(tuple(ids[i:i + gram_k]))
+                for i in range(0, len(ids) - gram_k + 1, 8)}
+
+    def overlap_frac(ids: list[int]) -> float:
+        g = grams(ids)
+        if not g or not train_grams:
+            return 0.0
+        hits = sum(1 for x in g if x in train_grams)
+        return hits / len(g)
+
     for text in docs:
         if got >= want_tokens:
             break
@@ -495,12 +540,25 @@ def build_source(name: str, docs, tok, eos, mix: Mix, out_dir: Path,
         n_docs += 1
         quota = max(1, int(n_docs * eval_frac))
         is_eval = n_eval < quota
-        if is_eval:
-            n_eval += 1
         ids = tok.encode(text).ids
         if len(ids) < 8:
             continue
         ids = ids[:mix.seq]
+
+        if is_eval:
+            # THE LEAK GUARD: an eval doc that shares too much with train
+            # is not a valid held-out example.
+            ov = overlap_frac(ids)
+            if ov > 0.20:
+                n_rejected += 1
+                is_eval = False        # put it in train instead of eval
+                log(f"    {name}: eval doc rejected (overlap {ov:.0%}) "
+                    f"-> moved to train")
+            else:
+                n_eval += 1
+
+        if not is_eval:
+            train_grams.update(grams(ids))
         (ev if is_eval else tr).add(ids, eos)
         got += len(ids) + 1
         if got % 10_000_000 < len(ids):
@@ -508,9 +566,9 @@ def build_source(name: str, docs, tok, eos, mix: Mix, out_dir: Path,
     n_train = tr.join(out_dir / f"shard_{name}_train_u16.bin")
     n_eval = ev.join(out_dir / f"shard_{name}_eval_u16.bin")
     log(f"  {name}: {got:,} tok (train {n_train:,}, eval {n_eval:,}, "
-        f"docs {n_docs:,})")
+        f"docs {n_docs:,}, eval-rejected {n_rejected:,})")
     return {"source": name, "tokens": got, "train": n_train, "eval": n_eval,
-            "docs": n_docs}
+            "docs": n_docs, "eval_rejected": n_rejected}
 
 
 def fit_pair(txt: str, tok, eos: int, seq: int) -> list[int] | None:
@@ -595,22 +653,30 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     instr_texts = []
     src_counts: dict[str, int] = {}
     approx_tokens = 0
-    # iter_dataset now uses ALL THREE real sources and stops when the token
-    # target is met. The old version returned after the first source that
-    # yielded, which produced a 50x shortfall (3.6M tokens for a 180M share).
-    for prompt, completion, tag in iter_dataset(want_tokens=want_instr_tokens,
-                                                tok=tok):
+    code_scores: list[float] = []
+    # iter_dataset uses ALL THREE real sources with PER-SOURCE TOKEN BUDGETS
+    # (so a huge source cannot crowd out a small important one), an
+    # OpenHermes category filter (coding only), and a code-line filter.
+    # The old version returned after the first source that yielded, which
+    # produced a 50x shortfall (3.6M tokens for a 180M share).
+    for prompt, completion, tag in iter_dataset(
+            want_tokens=want_instr_tokens, tok=tok,
+            min_code_frac=mix.instruction_code_filter):
         txt = format_pair(prompt, completion)
         instr_texts.append(txt)
         src_counts[tag] = src_counts.get(tag, 0) + 1
+        code_scores.append(code_line_fraction(completion))
         approx_tokens += len(tok.encode(txt).ids) + 1
         if len(instr_texts) % 20_000 == 0:
             log(f"    instructions: {len(instr_texts):,} "
                 f"(~{approx_tokens:,} tok)")
     if not instr_texts:
         raise SystemExit("no instruction data available - refusing to build")
+    code_share = (sum(code_scores) / len(code_scores)) if code_scores else 0.0
     log(f"  instruction pairs: {len(instr_texts):,}  sources: {src_counts}  "
         f"~{approx_tokens:,} tok (target {want_instr_tokens:,})")
+    log(f"  instruction code share: {code_share:.1%} "
+        f"(min {mix.min_instruction_code_share:.0%})")
 
     # ---- 4. per-source shards ------------------------------------------
     log("[4/6] per-source shards")
@@ -620,7 +686,24 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     iev = ShardWriter(out_dir, "instructions.eval")
     n_instr = 0
     n_dropped = 0
+    n_instr_rejected = 0
     stride = max(2, int(1 / mix.eval_frac))
+    # the same token-level leak guard the prose sources use
+    train_grams: set[int] = set()
+    gram_k = 64
+
+    def grams(ids):
+        if len(ids) < gram_k:
+            return set()
+        return {hash(tuple(ids[i:i + gram_k]))
+                for i in range(0, len(ids) - gram_k + 1, 8)}
+
+    def overlap_frac(ids):
+        g = grams(ids)
+        if not g or not train_grams:
+            return 0.0
+        return sum(1 for x in g if x in train_grams) / len(g)
+
     for i, txt in enumerate(instr_texts):
         ids = fit_pair(txt, tok, eos, mix.seq)
         if ids is None:
@@ -633,15 +716,23 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
             continue          # SKIP the neighbour - prevents proximity leak
         else:
             is_eval = False
+        if is_eval:
+            ov = overlap_frac(ids)
+            if ov > 0.20:
+                n_instr_rejected += 1
+                is_eval = False
+        if not is_eval:
+            train_grams.update(grams(ids))
         (iev if is_eval else itr).add(ids, eos)
         n_instr += len(ids) + 1
     n_it = itr.join(out_dir / "shard_instructions_train_u16.bin")
     n_ie = iev.join(out_dir / "shard_instructions_eval_u16.bin")
     log(f"  instructions: {n_instr:,} tok (train {n_it:,}, eval {n_ie:,}, "
-        f"dropped-too-long {n_dropped:,})")
+        f"dropped-too-long {n_dropped:,}, eval-rejected {n_instr_rejected:,})")
     stats.append({"source": "instructions", "tokens": n_instr,
                   "train": n_it, "eval": n_ie, "docs": len(instr_texts),
                   "dropped_too_long": n_dropped,
+                  "eval_rejected": n_instr_rejected,
                   "subsources": src_counts})
 
     # drills — scaled to fill mix.drills of the token mix.
@@ -769,6 +860,8 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
         "target": target,
         "vocab": tok.get_vocab_size(),
         "digit_atom": True,
+        "instruction_code_share": round(code_share, 4),
+        "min_instruction_code_share": mix.min_instruction_code_share,
         "sources": stats,
         "dedup": dup_report,
         "worst_exact_ratio": worst_exact,
@@ -779,7 +872,8 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
         "leak_source": leak_detail,
         "PASS": (not leak_found) and total_train > 0 and total_eval > 0
                 and worst_exact <= mix.max_exact_ratio
-                and worst_near <= mix.max_near_ratio,
+                and worst_near <= mix.max_near_ratio
+                and code_share >= mix.min_instruction_code_share,
     }
     (out_dir / "meta.json").write_text(json.dumps(report, indent=2),
                                         encoding="utf-8")
@@ -795,6 +889,10 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
         if worst_near > mix.max_near_ratio:
             log(f"  reason: near-dup ratio {worst_near} > "
                 f"{mix.max_near_ratio}")
+        if code_share < mix.min_instruction_code_share:
+            log(f"  reason: instruction code share {code_share:.1%} < "
+                f"{mix.min_instruction_code_share:.0%} (this would train a "
+                f"PROSE assistant, not a coding one)")
         return False
     log(f"BUILD DONE: {total_train:,} train / {total_eval:,} eval tokens")
     return True

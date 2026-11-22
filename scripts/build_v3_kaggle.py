@@ -135,6 +135,8 @@ def strip_module_docstring(src: str) -> str:
 
 
 def build_kernel_py(source: str, target: int) -> str:
+    code_hints = strip_module_docstring(
+        (DATA / "code_hints.py").read_text(encoding="utf-8"))
     instructions = strip_module_docstring(
         (DATA / "instructions.py").read_text(encoding="utf-8"))
     builder = strip_module_docstring(
@@ -145,9 +147,25 @@ def build_kernel_py(source: str, target: int) -> str:
         "from instructions import format_pair, iter_dataset  # noqa: E402",
         "# format_pair / iter_dataset are inlined above")
     builder = builder.replace(
+        "from code_hints import code_line_fraction  # noqa: E402",
+        "# code_line_fraction is inlined above")
+    builder = builder.replace(
         "sys.path.insert(0, str(Path(__file__).resolve().parent))\n",
         "")
+    # instructions.py imports code_hints lazily; the names are already here
+    instructions = instructions.replace(
+        "    try:\n        from code_hints import code_line_fraction\n"
+        "    except ImportError:\n"
+        "        # when this module is INLINED into a Kaggle kernel, code_hints may be\n"
+        "        # a sibling module rather than an importable package member\n"
+        "        import sys\n"
+        "        from pathlib import Path\n"
+        "        sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+        "        from code_hints import code_line_fraction\n",
+        "    # code_line_fraction is inlined above\n")
     return (HEADER.format(source=source, target=target)
+            + code_hints
+            + "\n\n"
             + instructions
             + "\n\n"
             + builder
