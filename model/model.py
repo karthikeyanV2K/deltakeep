@@ -128,13 +128,20 @@ class Block(nn.Module):
 
 
 class DeltaKeepHybrid(nn.Module):
-    def __init__(self):
+    def __init__(self, seat: bool = False):
         super().__init__()
         self.embed = nn.Embedding(VOCAB, D_MODEL)
         self.blocks = nn.ModuleList([Block(i) for i in range(N_LAYERS)])
         self.norm = RMSNorm(D_MODEL)
         self.head = nn.Linear(D_MODEL, VOCAB, bias=False)
         self.head.weight = self.embed.weight          # S6: tied
+        # SEAT ADDRESS (ARM 4): optional learned position-of-digit signal.
+        # Off by default, so the default model is bit-identical to the
+        # pre-seat model. See model/seat.py for the full rationale.
+        self.seat = None
+        if seat:
+            from seat import SeatAddress
+            self.seat = SeatAddress(D_MODEL)
         self.apply(self._init)
 
     @staticmethod
@@ -150,6 +157,11 @@ class DeltaKeepHybrid(nn.Module):
         """states: list of per-retention-layer (B,H,dh,dh) fp32, or None (zeros).
         Returns logits (, new_states). Feeds O(1) streaming infer (S8)."""
         x = self.embed(ids)
+        # SEAT ADDRESS: the learned position-of-digit signal, added to the
+        # embedding. With seat_scale = 0 this is bit-identical to no-seat
+        # (asserted by model/seat.py verify_off_parity).
+        if self.seat is not None:
+            x = self.seat(x, ids)
         new_states = []
         for i, b in enumerate(self.blocks):
             s_i = states[i] if states is not None else None
