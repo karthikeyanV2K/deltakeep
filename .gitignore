@@ -18,6 +18,16 @@ data/mmap/
 data/raw/
 *.bin
 
+# Corpus v3 build artifacts (data/build_v3.py) - shards are huge, never commit
+data/v3/
+data/v3_smoke/
+data/v3_*/
+chain/
+*.progress
+
+# Run ledger (append-only, but local-only)
+runs/
+
 # Logs
 logs/
 train/logs/
