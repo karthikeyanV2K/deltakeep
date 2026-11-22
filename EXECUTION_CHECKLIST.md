@@ -1,145 +1,166 @@
 # EXECUTION CHECKLIST — DELTAKEEP OMEGA
 
-**Status as of 2026-11-21**
+**Status as of 2026-11-22**
+
+---
 
 ## ✅ VERIFIED READY
 
 | Component | Status | Evidence |
 |---|---|---|
-| 7-gate numerical validator | **GO TRAIN** | `model/check_real.py` — all 7 PASS |
+| 7-gate numerical validator | **GO TRAIN** | `model/check_real.py` — 7/7 PASS |
 | Digit-atom tokenizer | **PASS** | `data/tokenizer_digit.py --verify` → 0 offenders, perfect roundtrip |
-| Kaggle inventory script | **WORKS** | `scripts/kaggle_inventory.py` — 4 accounts, 120h fresh |
-| Append-only ledger | **WORKS** | `scripts/ledger.py` — write + read verified |
-| MASTER_PLAN.md | **WRITTEN** | `MASTER_PLAN.md` — 11 phases, pre-registered gates |
-| LEDGER.md | **WRITTEN** | `docs/LEDGER.md` — honest verdicts with 4 states |
-| All 4 repos | **SYNCED** | 0 unpushed commits, 0 real diffs (CRLF only) |
+| **Corpus v3 builder** | **PASS (9/9 gates)** | `data/build_v3.py --smoke` + `scripts/check_corpus.py` |
+| **Corpus v3 kernels** | **6 RUNNING** | `scripts/push_v3_kernels.py --status` |
+| Kaggle wrapper (4 accounts) | **WORKS** | `scripts/kag.py accounts` / `quota` / per-account commands |
+| Append-only ledger | **WORKS** | `scripts/ledger.py` |
+| MASTER_PLAN.md | **WRITTEN** | 11 phases, pre-registered gates |
+| LEDGER.md | **WRITTEN** | honest verdicts with 4 states |
+| All 4 repos | **ARCHIVED** | in `parked/`, base is `deltakeep` |
 
 ---
 
-## 🎯 THE NEXT 3 ACTIONS (start these in order)
+## 🔥 RUNNING RIGHT NOW
 
-### 1. RESOLVE CHAIN STATE (30 min, local)
+**6 corpus v3 build kernels, free CPU, 4 accounts in parallel:**
+
+| Account | Kernel | Target |
+|---|---|---|
+| main | `karthikeyanv2k/corpus-v3-fineweb` | 480M tok |
+| acc1 | `family-acc1/corpus-v3-python` | 120M tok |
+| acc3 | `family-acc3/corpus-v3-wikipedia` | 120M tok |
+| acc4 | `family-acc4/corpus-v3-stories` | 120M tok |
+| main | `karthikeyanv2k/corpus-v3-drills` | 180M tok |
+| main | `karthikeyanv2k/corpus-v3-instructions` | 180M tok |
+
 ```bash
-# The chain dataset family-acc1/deltakeep-chain-v18 returns 403 from ALL 4 accounts.
-# Three possibilities (MASTER_PLAN.md §4.0.1):
-# A) Dataset deleted/renamed → rebuild corpus (Phase 1, free CPU)
-# B) Collaborator revoked → re-add karthikeyanv2k as collaborator (minutes)
-# C) Only in kernel output → pull with `kaggle kernels output`
+# watch them
 cd X:\Ai\Temp\deltakeep
-python scripts/kaggle_inventory.py --datasets deltakeep-chain-v18
-# If still 403, try re-adding collaborator from the family-acc1 account web UI.
-# Document the resolution in docs/CHAIN_STATE.md
+python scripts/push_v3_kernels.py --status
+
+# pull a log when one finishes
+python scripts/kag.py main kernels output karthikeyanv2k/corpus-v3-fineweb
 ```
 
-### 2. LAUNCH CORPUS v3 (4 h, FREE Kaggle CPU)
-```bash
-# Phase 1 — the corpus rebuild. No GPU needed.
-# Data sources (MASTER_PLAN.md §1.1):
-#   FineWeb-Edu (40%) + Stack-smol/Python (25%) + Wikipedia (10%)
-#   + Instruction pairs (15%) + TinyStories (10%) + Drill blocks (~15% of mix)
-# Write data/build_v3.py first (local), then kick off on all 4 accounts in parallel:
-#   Account 1 (main): FineWeb-Edu download + tokenize
-#   Account 2 (acc1): Stack-smol Python corpus
-#   Account 3 (acc3): Wikipedia + instruction pairs
-#   Account 4 (acc4): TinyStories + drill blocks
-# Each account writes its own shard; final join on one account.
-```
-
-### 3. FIRE SFT (Phase 2A — the unlock)
-```bash
-# The moment corpus v3 lands, SFT on the 305M (or 120M A2 champion) on main account.
-# MASTER_PLAN.md §2.2 spec:
-#   LOSS: CE over COMPLETION only (prompt masked to -100)
-#   REPLAY: 10% generic pretrain (anti-forgetting — proven in domain/dapt.py)
-#   LR: 1e-4, cosine, warmup 100, ~4000 steps ≈ 131M SFT tokens
-#   BAR: instruction-follow +10 pts, generic loss ≤ +0.15 nats
-# Write train/sft.py (local), then:
-#   python -m kaggle kernels push -p X:\Ai\Temp\deltakeep karthikeyanv2k/dk-sft
-#   python -m kaggle kernels push -p X:\Ai\Temp\deltakeep family-acc1/dk-dpo
-```
+**GPU quota is untouched (120h still fresh).** These are CPU builds.
 
 ---
 
-## 📋 THE GATE LADDER (run these BEFORE spending GPU)
+## 🎯 NEXT: WHILE THE CORPUS BUILDS
+
+### 1. WRITE `train/sft.py` (2-3 h local) — **THE UNLOCK**
+
+No model in this project has ever had SFT. `HARD_TRUTHS.md` STONE 2 calls it
+"the single biggest missing life stage". Everything else is downstream.
+
+```
+LOSS:    CE over COMPLETION tokens only (prompt masked to -100)
+DATA:    the instructions shard (### Instruction:\n...### Response:\n...)
+REPLAY:  10% generic pretrain stream (anti-forgetting — proven in domain/dapt.py)
+LR:      1e-4 (10x lower than pretrain 3e-4), cosine, warmup 100
+STEPS:   ~4,000  =  ~131M SFT tokens
+MASK:    assert >=60% of non-masked tokens are completion tokens
+BAR:     instruction-follow +10 pts, generic held-out loss <= +0.15 nats
+```
+
+**Why we write our own instead of using `trl`:** `trl` is not guaranteed on
+Kaggle's image and its version churn has burned Kaggle sessions before. ~120
+lines on top of the existing `train/loop.py` gives exact control over masking,
+replay, and gates.
+
+### 2. WRITE `train/dataset.py` v3 mode (1 h local)
+
+The corpus is now PER-SOURCE SHARDS. The loader must:
+- open every `shard_*_train_u16.bin`
+- sample a window from a source with probability = that source's share
+- mmap (O(1) memory, no full load)
+- keep the eval shards separate
+
+### 3. WRITE `eval/v3_instruct.py` (1 h local) — **THE MEASUREMENT**
+
+If you cannot measure it, you do not know it worked. This is the Phase 2 gate
+(G1). It must report:
+- instruction-follow pass rate (vs the base model)
+- generic held-out loss delta (the forgetting check)
+- per-domain losses (not blended — dfvm v12 proved blended metrics hide truth)
+
+### 4. JOIN THE SHARDS (once the 6 kernels finish)
+
+Each kernel writes `/kaggle/working/v3/shard_<source>_train_u16.bin`. Upload
+each as a Kaggle dataset, attach all 6 to the training kernel, and run the
+G0c gate on the joined set before ANY training.
+
+---
+
+## 📋 THE GATE LADDER
 
 ```bash
-# G0  7-gate validator          model/check_real.py              (5 min, 7/7 PASS)
-# G0b O(1) parity               eval/o1_parity.py                (10 min, all green)
-# G0c Corpus v3 leak check      data/check.py on train_u16.bin   (20 min CPU)
-# G0d Digit-atom assertion      data/tokenizer_digit.py --verify (1 s, PASS)
+# G0  7-gate validator          model/check_real.py              (7/7 PASS)
+# G0b O(1) parity               eval/o1_parity.py                (must stay green)
+# G0c Corpus v3 gate            scripts/check_corpus.py <dir>    (9/9 PASS)
+# G0d Digit-atom assertion      data/tokenizer_digit.py --verify (PASS)
 # G0e Seat-address parity       (not yet ported)                 (5 min local)
-# G1  SFT improves instruction  +10 pts, generic ≤ +0.15 nats    (1 session)
-# G2  DPO improves over SFT     +5 pts, generic ≤ +0.05 nats     (1 session)
-# G3  Number precision          call_exact ≥85%, add3 ≥5/7, transposition <5%  (1 session)
-# G4  NIAH memory               itp ≥1.0 @ 4k, ≥0.5 @ 16k        (1 session)
-# G5  Behaviour bench           7/7 answerable, 5/5 traps refused (local)
-# G6  Tool loop live            call_exact ≥85% with interception (1 session)
-# G7  Rust parity               logits within envelope           (local)
-# G8  Rust throughput           200+ tok/s q4, ≤2 GB VRAM        (local)
+# G1  SFT improves instruction  +10 pts, generic <= +0.15 nats    (1 session)
+# G2  DPO improves over SFT     +5 pts, generic <= +0.05 nats     (1 session)
+# G3  Number precision          call_exact >=85%, add3 >=5/7, transposition <5%
+# G4  NIAH memory               itp >=1.0 @ 4k, >=0.5 @ 16k
+# G5  Behaviour bench           7/7 answerable, 5/5 traps refused
+# G6  Tool loop live            call_exact >=85% with interception
+# G7  Rust parity               logits within envelope
+# G8  Rust throughput           200+ tok/s q4, <=2 GB VRAM
 ```
 
 ---
 
-## 🔑 KEY NUMBERS TO REMEMBER
+## 🔑 KEY NUMBERS
 
 | Number | Meaning |
 |---|---|
-| **120 h** | Total fresh GPU quota (4 × 30 h, resets 2026-11-28) |
+| **120 h** | GPU quota, all 4 accounts, untouched by the CPU builds |
 | **0.48/digit** | The measured precision wall (compounds to ~5% per 4-digit number) |
-| **31.1% → 53.1%** | Digit identity gain from atomization (dfvm v17a) |
+| **31.1% → 53.1%** | Digit identity gain from atomization (dfvm v17a, verified here) |
 | **seat_scale = 0.9910** | Seat-address learned and kept (dfvm v17b) |
-| **17 → 25/42** | Drills-as-data lever (dfvm A2 control) |
-| **0.625 fresh routing** | DFVM pointer at real dims, 2,400× chance (dfvm Part 7) |
+| **17 → 25/42** | Drills-as-data lever (dfvm A2 — biggest single win) |
+| **0.625 fresh routing** | DFVM pointer at real dims, 2,400× chance |
 | **0.102 nats @ 900 tok** | Current NIAH itp — target >1.0 @ 4k (Phase 4) |
 | **GAMMA_HI 0.999 → 0.9999** | 10× retention half-life (one line change) |
 | **0.08 KB/tok flat** | O(1) state at 1M tokens (already proven) |
 | **0 hallucinations** | AFOT-Ai benchmark (consensus + refusal) |
+| **0.003 exact dup** | Corpus v3 duplicate rate (v1 was 0.96) |
 
 ---
 
-## 🚫 WHAT WE WILL NOT DO (anti-goals)
+## 🚫 ANTI-GOALS
 
 - ❌ Train a bigger model (120 h ≠ 0.6B clean run)
 - ❌ Scratchpad/CoT math data (dfvm v13: 1/42 → 1/42)
 - ❌ Digit-SPLIT-with-spaces (dfvm v14A: 0/42, worse)
 - ❌ DFVM pointer in mainline (A2 control matched it)
 - ❌ Q2 quantisation (Q4 floor — Q2 kills small models)
-- ❌ New gates to explain failures (dfvm: "no more gates invented")
+- ❌ New gates to explain failures
 - ❌ Deleting code (archive in `parked/`, don't delete)
+- ❌ Copying the 3-day checkpoint (we go from scratch on corpus v3)
 
 ---
 
-## 📁 FILES THAT EXIST NOW
+## 🔎 THE CHAIN STATE (resolved)
 
-```
-X:\Ai\Temp\deltakeep\
-├── MASTER_PLAN.md              ← THE PLAN
-├── docs/
-│   ├── LEDGER.md               ← honest verdicts (4 states)
-│   └── CHAIN_STATE.md          ← (write after step 1)
-├── scripts/
-│   ├── kaggle_inventory.py     ← Kaggle probe (WORKS)
-│   └── ledger.py               ← append-only run ledger (WORKS)
-├── data/
-│   ├── tokenizer_digit.py      ← digit-atom tokenizer (PASS, verified)
-│   └── build_v3.py             ← (write next)
-├── model/
-│   ├── check_real.py           ← 7 gates (GO TRAIN)
-│   ├── retention.py            ← core math (do not touch)
-│   └── ...
-├── eval/
-│   ├── o1_parity.py            ← O(1) proof
-│   ├── niah.py                 ← NIAH harness
-│   └── ...
-├── train/
-│   ├── loop.py                 ← pretrain (unchanged)
-│   ├── sft.py                  ← (write next)
-│   └── dpo.py                  ← (write next)
-└── rust-engine/DESIGN.md       ← Rust port spec (phases 0-3)
-```
+The 3-day run's checkpoint (step 11500, 332M params, loss 0.988) was found
+on the USB drive `F:` (DriveType 2 = Removable) at
+`F:\deltakeep\kaggle-logs\log19\ai\train\ckpts\`. It is INTACT.
+
+**But we are NOT using it.** The corpus is being rebuilt because the old one
+had a verbatim eval leak, 96% duplicate 64-grams, 87% TinyStories, and no
+instructions. Warm-starting on a model trained with a leaked eval set would
+give a false baseline.
+
+**Note for the record:** copies of that 3.6 GB file from USB produced
+CORRUPT output twice (465 bytes long, then 11 MB long) on both X: and D:.
+`scripts/copy_verify.py` and `scripts/check_pt_tail.py` exist because of
+that. The USB drive reads at ~2 MB/s.
 
 ---
 
 **One brain. O(1) memory. Verified tools. Honest refusals. No ceremony.**
 
-*Start with step 1 — resolve the chain state. Everything else waits on it.*
+*While the corpus builds: write `train/sft.py`. That is the unlock.*
