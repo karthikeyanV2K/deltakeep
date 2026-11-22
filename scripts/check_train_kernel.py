@@ -46,7 +46,11 @@ FORBIDDEN_IMPORTS = [
     "from retention import", "from seat import", "from model import",
     "from dataset import", "from sft_masking import", "from budget import",
 ]
-WINDOWS_PATH = re.compile(r"[A-Za-z]:[/\\]")
+# A real Windows path: a drive letter at the START of a string or after
+# whitespace/quote, followed by ':' and a slash.
+# The naive r"[A-Za-z]:[/\\]" matched 'e:\' inside 'Response:\n' - a false
+# positive that would have failed every kernel with a response marker.
+WINDOWS_PATH = re.compile(r"(?:^|[\s\"'=(\[])[A-Za-z]:[/\\]")
 
 
 def check_code(path: Path) -> dict:
@@ -92,8 +96,15 @@ def check_code(path: Path) -> dict:
         has_model = "DeltaKeepHybrid" in mod.__dict__
         has_seat = "SeatAddress" in mod.__dict__
         has_plan = "make_plan" in mod.__dict__
-        R["gates"]["K5_definitions_present"] = has_model and has_seat and has_plan
-        R["defs"] = {"model": has_model, "seat": has_seat, "plan": has_plan}
+        has_mask = "build_masks" in mod.__dict__
+        # a kernel needs the model, plus EITHER the budget planner (pretrain)
+        # OR the masking helpers (SFT). The SFT kernel has no make_plan and
+        # does not need one.
+        is_sft = has_mask and not has_plan
+        R["gates"]["K5_definitions_present"] = (
+            has_model and (has_plan or has_mask))
+        R["defs"] = {"model": has_model, "seat": has_seat, "plan": has_plan,
+                     "mask": has_mask, "kind": "sft" if is_sft else "pretrain"}
 
         # build the model
         model_cls = mod.__dict__.get("DeltaKeepHybrid")
@@ -121,7 +132,7 @@ def check_code(path: Path) -> dict:
                 R["gates"]["K6_seat_kill_switch"] = d == 0.0
                 R["seat_kill_diff"] = d
 
-        # K7 the plan against a real corpus
+        # K7 the plan against a real corpus (pretrain kernels only)
         plan_fn = mod.__dict__.get("make_plan")
         corpus = ROOT / "data" / "v3_smoke"
         if plan_fn and corpus.is_dir():
@@ -130,6 +141,24 @@ def check_code(path: Path) -> dict:
             R["plan_sources"] = len(p)
             R["plan_total"] = total
             R["gates"]["K7_plan_computes"] = len(p) > 0 and total > 0
+
+        # K8 for the SFT kernel: the mask must actually mask
+        mask_fn = mod.__dict__.get("build_masks")
+        if mask_fn and corpus.is_dir():
+            instr_p = corpus / "shard_instructions_train_u16.bin"
+            tok_p = corpus / "tokenizer-32k-digit.json"
+            if instr_p.exists() and tok_p.exists():
+                from tokenizers import Tokenizer
+                tk = Tokenizer.from_file(str(tok_p))
+                mk = tk.encode("\n### Response:\n").ids
+                arr = np.memmap(str(instr_p), dtype=np.uint16, mode="r")
+                if len(arr) > 2048:
+                    win = np.asarray(arr[:1024], dtype=np.int64)[None, :]
+                    lb, stx = mask_fn(win, mk)
+                    R["mask_stats"] = stx
+                    R["gates"]["K8_mask_works"] = (
+                        stx["windows_with_loss"] > 0
+                        and stx["fraction"] > 0.05)
 
     except Exception as e:
         import traceback

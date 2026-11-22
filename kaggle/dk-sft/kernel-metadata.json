@@ -1,0 +1,24 @@
+{
+  "id": "family-acc3/dk-sft",
+  "title": "dk sft",
+  "code_file": "kernel.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "accelerator": "nvidiaTeslaT4",
+  "enable_tpu": false,
+  "enable_internet": true,
+  "competition_sources": [],
+  "model_sources": [],
+  "dataset_sources": [
+    "karthikeyanv2k/corpus-v3-fineweb",
+    "family-acc1/corpus-v3-python",
+    "family-acc3/corpus-v3-wikipedia",
+    "family-acc4/corpus-v3-stories",
+    "karthikeyanv2k/corpus-v3-drills",
+    "karthikeyanv2k/corpus-v3-instructions",
+    "karthikeyanv2k/dk-pretrain-s13-ckpt"
+  ],
+  "kernel_sources": []
+}
