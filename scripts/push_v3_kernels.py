@@ -33,6 +33,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
 # (alias, source, target_tokens)
+# The targets are the PER-SOURCE token budgets from the mix spec, scaled to
+# a 1.2B corpus. Each kernel builds ONLY its own source (the isolation is
+# what makes the mix exact) and uploads it as a Kaggle dataset.
 PLAN = [
     ("main", "fineweb",      480_000_000),
     ("acc1", "python",       120_000_000),
@@ -41,6 +44,13 @@ PLAN = [
     ("main", "drills",       180_000_000),
     ("main", "instructions", 180_000_000),
 ]
+
+# The python source on Kaggle can ONLY come from stacksmol (a HF dataset).
+# The local sys.path crawl gives ~6k stdlib docs = 3.9M tokens = 0.3% of the
+# mix, which is what the measured build delivered against a 10% target.
+# So the python kernel gets a bigger target to compensate for the fact that
+# stacksmol's yield per token is lower than prose.
+PYTHON_TARGET = 200_000_000
 
 ACCOUNT_OWNER = {
     "main": "karthikeyanv2k",
@@ -85,6 +95,8 @@ def main() -> None:
     print("PUSHING 6 corpus v3 build kernels (CPU, free)\n")
     for alias, source, target in PLAN:
         owner = ACCOUNT_OWNER[alias]
+        if source == "python":
+            target = PYTHON_TARGET
         out_dir = ROOT / "kaggle" / f"v3-{source}"
         # regenerate the kernel with the right account + target
         r = subprocess.run(
