@@ -7,10 +7,21 @@ nothing: the life stage (SFT) needs thousands of diverse examples, and the
 point of Phase 2 is to give the model assistant behaviour. 12 pairs would
 teach one format, not one behaviour.
 
-Preferred sources (in order, all streaming-friendly):
-  1. HuggingFaceH4/no_robots      - 10k human-written, curated, small
-  2. teknium/OpenHermes-2.5       - 1M synthetic+human, very large
-  3. sahil2801/CodeAlpaca-20k     - code-focused, matches our code goal
+THE 50x SHORTFALL THAT WAS FOUND
+---------------------------------
+`no_robots` has 9,499 pairs = 3.6M tokens. The corpus spec allocated 180M
+tokens (15% of a 1.2B build) to the instructions source. The first loader
+returned after the FIRST dataset that yielded, so it only ever produced
+3.6M tokens — a 50x shortfall. The corpus would have silently shipped 0.3%
+instructions instead of 15%, and the SFT stage would have had almost nothing
+to learn from.
+
+THE FIX: use ALL THREE sources, and keep going until the token target is met.
+    1. HuggingFaceH4/no_robots      - 9,499 human-written, curated
+    2. teknium/OpenHermes-2.5       - 1M synthetic+human, very large
+    3. sahil2801/CodeAlpaca-20k     - 20k code-focused (matches our goal)
+All three were verified reachable. The code-focused one matters: our target
+is a CODING assistant, so the mix must be code-heavy, not prose-heavy.
 
 FALLBACK: a deterministic template generator that produces thousands of
 varied pairs (code + explanation + reasoning) so a build NEVER ships without
@@ -21,6 +32,12 @@ FORMAT (critical for SFT masking):
 
 The SFT trainer masks everything up to and including the "### Response:\\n"
 marker, so the completion tokens are the ONLY loss-bearing tokens.
+
+MEASURED (2026-11-22, digit-atom tokenizer):
+    pairs          9,499 (no_robots alone)
+    token length   mean 381, p50 302, p90 722, p99 1800, max 7990
+    over 1024      342 (3.6%)  <- these get truncated, losing the completion
+    total tokens   3,624,403
 """
 from __future__ import annotations
 
@@ -30,62 +47,84 @@ from typing import Iterator
 MARKER = "### Response:\n"
 INSTRUCTION_MARK = "### Instruction:\n"
 
+# the three real sources, in priority order
+SPECS = [
+    ("HuggingFaceH4/no_robots", None, "messages", "no_robots"),
+    ("teknium/OpenHermes-2.5", None, "conversations", "openhermes"),
+    ("sahil2801/CodeAlpaca-20k", None, "instruction", "codealpaca"),
+]
+
 
 def format_pair(prompt: str, completion: str) -> str:
     return f"{INSTRUCTION_MARK}{prompt.strip()}\n{MARKER}{completion.strip()}\n"
 
 
-def iter_dataset(max_docs: int | None = None) -> Iterator[tuple[str, str, str]]:
-    """Yield (prompt, completion, source_name)."""
-    try:
-        from datasets import load_dataset
-    except Exception:
-        yield from _fallback(max_docs)
-        return
+def iter_dataset(max_docs: int | None = None,
+                 want_tokens: int | None = None,
+                 tok=None) -> Iterator[tuple[str, str, str]]:
+    """Yield (prompt, completion, source_name).
 
-    specs = [
-        ("HuggingFaceH4/no_robots", None, "messages", "no_robots"),
-        ("teknium/OpenHermes-2.5", None, "conversations", "openhermes"),
-        ("sahil2801/CodeAlpaca-20k", None, "instruction", "codealpaca"),
-    ]
-    for name, cfg, split_key, tag in specs:
+    Uses ALL THREE real sources, in order, until the token target is met.
+    `want_tokens` + `tok` are how the corpus builder asks for enough
+    instruction data to hit its share of the mix; without them this yields
+    every pair from every source that works.
+
+    If no real source is reachable, falls back to the deterministic
+    generator so a build NEVER ships without instruction data.
+    """
+    got = 0
+    real_yielded = 0
+
+    for name, cfg, split_key, tag in SPECS:
         try:
+            from datasets import load_dataset
             ds = load_dataset(name, cfg, split="train", streaming=True)
         except Exception:
             continue
+
         n = 0
         try:
             for ex in ds:
                 p, c = _extract(ex, split_key)
-                if p and c:
-                    yield p, c, tag
-                    n += 1
-                    if max_docs and n >= max_docs:
+                if not p or not c:
+                    continue
+                yield p, c, tag
+                n += 1
+                real_yielded += 1
+                if max_docs is not None and real_yielded >= max_docs:
+                    return
+                if want_tokens is not None and tok is not None:
+                    got += len(tok.encode(format_pair(p, c)).ids) + 1
+                    if got >= want_tokens:
                         return
         except Exception:
             pass
         if n > 0:
-            return
+            continue          # NEXT SOURCE - do not stop at the first one
+
+    # only reach here if every real source failed
     yield from _fallback(max_docs)
 
 
 def _extract(ex: dict, split_key: str) -> tuple[str, str]:
-    # no_robots / openhermes: chat-style
+    # no_robots: chat-style, but the FIRST message is the human turn
     if split_key == "messages":
         msgs = ex.get("messages") or []
         if len(msgs) >= 2:
             return (msgs[0].get("content", ""),
                     msgs[1].get("content", ""))
         return "", ""
+    # openhermes: conversations, value-based
     if split_key == "conversations":
         conv = ex.get("conversations") or []
         if len(conv) >= 2:
             return (conv[0].get("value", ""), conv[1].get("value", ""))
         return "", ""
-    # codealpaca: flat
-    return (ex.get("instruction", "") + ("\n" + ex.get("input", "")
-                                         if ex.get("input") else ""),
-            ex.get("output", ""))
+    # codealpaca: flat, with an optional input field
+    instr = ex.get("instruction", "")
+    inp = ex.get("input", "")
+    prompt = instr + (f"\n{inp}" if inp else "")
+    return prompt, ex.get("output", "")
 
 
 # ------------------------------------------------------------- fallback ----

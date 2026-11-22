@@ -178,14 +178,28 @@ corpus is being rebuilt anyway (Phase 1). It only changes the *starting step* of
 
 #### 1.1 Corpus v3 spec (the fix for "87% TinyStories, 96% dup, no instructions")
 
+> **IMPLEMENTATION CHANGE (2026-11-22):** the corpus is built as **PER-SOURCE
+> SHARDS**, not one blob. Each source gets its own `shard_<name>_train_u16.bin`
+> + `shard_<name>_eval_u16.bin`, and the training loader samples windows across
+> shards with a per-source probability. This makes the mix EXACT (you cannot
+> accidentally ship 87% TinyStories when each source has a known token count),
+> lets a source be re-weighted without rebuilding the others, and means one bad
+> source cannot poison the others. See `docs/PHASE_REASONING.md`.
+
 | Source | Share | Purpose |
 |---|---|---|
 | FineWeb-Edu (sample-10BT shard subset) | 40% | Real prose, GPT-4-quality |
-| **Stack-smol / real Python** | 25% | Code skill — currently near-zero |
+| **Stack-smol / real Python** | 10% | Code skill — currently near-zero |
 | Wikipedia | 10% | Factual grounding |
 | **Instruction pairs** (code-heavy) | 15% | The life stage's training substrate |
 | TinyStories | 10% | Keep the "small nets speak" property (it is GPT-4-distilled teacher text — that is why it works) |
-| **Drill blocks** (dfvm A2 recipe) | **~15% of the *token mix*** | The proven 17→25 lever |
+| **Drill blocks** (dfvm A2 recipe) | 15% | The proven 17→25 lever |
+
+**The shares sum to 1.0.** The corpus gate (`scripts/check_corpus.py`) enforces
+this with a ±6-point tolerance per source — that gate is the v1 87% guard.
+
+**Instruction sources** (all three, code-heavy): `no_robots` (9,499 human-written),
+`OpenHermes-2.5` (1M), `CodeAlpaca-20k` (20k, code-focused).
 
 **Hard rules (all inherited from the hard-truths file):**
 1. **MinHash LSH** on 128-token shingles → dedup. **No pass weaving** (v1's 96% dup came from weaving pass1+pass2).
@@ -210,6 +224,45 @@ corpus is being rebuilt anyway (Phase 1). It only changes the *starting step* of
 
 **Rule:** every eval writes a JSON row to `runs/ledger.jsonl`. Every arm appends. There
 is one ledger, append-only, and it is the only place a verdict is written down.
+
+---
+
+### PHASE 1.5 — PRETRAIN THE BASE LM (added 2026-11-22) — 2 sessions, ~28 h GPU
+
+> **This phase was MISSING from the original plan.** The plan went straight
+> from Phase 1 (corpus) to Phase 2 (SFT). That is impossible: SFT
+> instruction-tunes a model, it cannot create language understanding from
+> nothing. You cannot instruction-tune a model that has never learned
+> language. `HARD_TRUTHS.md` STONE 2 calls SFT "the single biggest missing
+> life stage" — and it is, but it sits ON TOP of a base LM. The base LM has
+> to exist first.
+>
+> See `docs/PHASE_REASONING.md` §1.
+
+**What it is:** the existing `train/loop.py`, pointed at the new corpus v3
+shards, using the per-source loader (`train/dataset.py` v3 mode).
+
+```
+MODEL:    305M hybrid (d1024 L20 H16, 9 retention + 3 local-attn, tied head)
+TOKENS:   ~1.2B (the corpus v3 build)
+STEPS:    ~36,000 at eff 32,768 tok/step  = 1.18B tokens
+LR:       3e-4 -> 3e-5 cosine, warmup 500 (the existing S1 fix)
+AMP:      bf16 on Ampere, fp16+scaler on T4 (Turing has no bf16 tensor cores)
+PRECISION: bf16 autocast, fp32 master weights (existing contract)
+GRAD CKPT: on for the 305M (memory)
+THERMAL:  74-83 C band, 0-3 s micro-idles (survives 3-day runs)
+CHAIN:    path-pinned pulls, XAI_MIN_RESUME seatbelt, integrity probe
+BAR:      generic held-out loss must be BELOW the v2 baseline (2.975 @ 11.5k
+          on the leaked corpus) AND the per-domain losses must all improve
+          (the mix changed, so a single blended number is not enough —
+          dfvm v12 proved blended metrics hide domain truth)
+```
+
+**This is also the free test of the 4-account parallelism assumption.** If 4
+accounts × 30 h really run CONCURRENTLY, the wall-clock time is ~1 session.
+If Kaggle serialises the queue, it is 4× — and the plan needs re-planning.
+The corpus builds are already testing that (6 kernels, 4 accounts, all
+RUNNING at once).
 
 ---
 

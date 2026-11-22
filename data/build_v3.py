@@ -513,6 +513,41 @@ def build_source(name: str, docs, tok, eos, mix: Mix, out_dir: Path,
             "docs": n_docs}
 
 
+def fit_pair(txt: str, tok, eos: int, seq: int) -> list[int] | None:
+    """Tokenize an instruction pair, keeping the COMPLETION intact.
+
+    WHY THIS EXISTS: 3.6% of pairs are longer than the 1024-token window
+    (p99 = 1800, max = 7990). Truncating from the END — the naive
+    `ids[:seq]` — cuts off the response, which is the ONLY thing SFT is
+    supposed to learn from. A pair with no completion is not a training
+    example, it is noise.
+
+    So when a pair is too long we trim the PROMPT from the front (keeping
+    the marker and the whole completion). If the completion alone still
+    does not fit, we drop the pair — it cannot be a 1024-token example.
+    """
+    ids = tok.encode(txt).ids
+    if len(ids) < 8:
+        return None
+    if len(ids) <= seq:
+        return ids
+    marker_ids = tok.encode("\n### Response:\n").ids
+    # find the LAST marker (the pair has exactly one, but be safe)
+    mpos = -1
+    for i in range(len(ids) - len(marker_ids), -1, -1):
+        if ids[i:i + len(marker_ids)] == marker_ids:
+            mpos = i
+            break
+    if mpos < 0:
+        return None                      # no marker -> not an SFT example
+    completion = ids[mpos + len(marker_ids):]
+    if len(completion) + len(marker_ids) >= seq:
+        return None                      # completion alone cannot fit
+    keep_prompt = seq - len(completion) - len(marker_ids)
+    start = max(0, mpos - keep_prompt)
+    return ids[start:mpos] + marker_ids + completion
+
+
 def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -560,17 +595,18 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     instr_texts = []
     src_counts: dict[str, int] = {}
     approx_tokens = 0
-    for prompt, completion, tag in iter_dataset(None):
+    # iter_dataset now uses ALL THREE real sources and stops when the token
+    # target is met. The old version returned after the first source that
+    # yielded, which produced a 50x shortfall (3.6M tokens for a 180M share).
+    for prompt, completion, tag in iter_dataset(want_tokens=want_instr_tokens,
+                                                tok=tok):
         txt = format_pair(prompt, completion)
         instr_texts.append(txt)
         src_counts[tag] = src_counts.get(tag, 0) + 1
-        # real tokenization, not a char heuristic
         approx_tokens += len(tok.encode(txt).ids) + 1
         if len(instr_texts) % 20_000 == 0:
             log(f"    instructions: {len(instr_texts):,} "
                 f"(~{approx_tokens:,} tok)")
-        if approx_tokens >= want_instr_tokens:
-            break
     if not instr_texts:
         raise SystemExit("no instruction data available - refusing to build")
     log(f"  instruction pairs: {len(instr_texts):,}  sources: {src_counts}  "
@@ -583,12 +619,13 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     itr = ShardWriter(out_dir, "instructions.train")
     iev = ShardWriter(out_dir, "instructions.eval")
     n_instr = 0
+    n_dropped = 0
     stride = max(2, int(1 / mix.eval_frac))
     for i, txt in enumerate(instr_texts):
-        ids = tok.encode(txt).ids
-        if len(ids) < 8:
+        ids = fit_pair(txt, tok, eos, mix.seq)
+        if ids is None:
+            n_dropped += 1
             continue
-        ids = ids[:mix.seq]
         pos = i % stride
         if pos == 0:
             is_eval = True
@@ -600,9 +637,11 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
         n_instr += len(ids) + 1
     n_it = itr.join(out_dir / "shard_instructions_train_u16.bin")
     n_ie = iev.join(out_dir / "shard_instructions_eval_u16.bin")
-    log(f"  instructions: {n_instr:,} tok (train {n_it:,}, eval {n_ie:,})")
+    log(f"  instructions: {n_instr:,} tok (train {n_it:,}, eval {n_ie:,}, "
+        f"dropped-too-long {n_dropped:,})")
     stats.append({"source": "instructions", "tokens": n_instr,
                   "train": n_it, "eval": n_ie, "docs": len(instr_texts),
+                  "dropped_too_long": n_dropped,
                   "subsources": src_counts})
 
     # drills — scaled to fill mix.drills of the token mix.

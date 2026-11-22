@@ -20,62 +20,84 @@ from typing import Iterator
 MARKER = "### Response:\n"
 INSTRUCTION_MARK = "### Instruction:\n"
 
+# the three real sources, in priority order
+SPECS = [
+    ("HuggingFaceH4/no_robots", None, "messages", "no_robots"),
+    ("teknium/OpenHermes-2.5", None, "conversations", "openhermes"),
+    ("sahil2801/CodeAlpaca-20k", None, "instruction", "codealpaca"),
+]
+
 
 def format_pair(prompt: str, completion: str) -> str:
     return f"{INSTRUCTION_MARK}{prompt.strip()}\n{MARKER}{completion.strip()}\n"
 
 
-def iter_dataset(max_docs: int | None = None) -> Iterator[tuple[str, str, str]]:
-    """Yield (prompt, completion, source_name)."""
-    try:
-        from datasets import load_dataset
-    except Exception:
-        yield from _fallback(max_docs)
-        return
+def iter_dataset(max_docs: int | None = None,
+                 want_tokens: int | None = None,
+                 tok=None) -> Iterator[tuple[str, str, str]]:
+    """Yield (prompt, completion, source_name).
 
-    specs = [
-        ("HuggingFaceH4/no_robots", None, "messages", "no_robots"),
-        ("teknium/OpenHermes-2.5", None, "conversations", "openhermes"),
-        ("sahil2801/CodeAlpaca-20k", None, "instruction", "codealpaca"),
-    ]
-    for name, cfg, split_key, tag in specs:
+    Uses ALL THREE real sources, in order, until the token target is met.
+    `want_tokens` + `tok` are how the corpus builder asks for enough
+    instruction data to hit its share of the mix; without them this yields
+    every pair from every source that works.
+
+    If no real source is reachable, falls back to the deterministic
+    generator so a build NEVER ships without instruction data.
+    """
+    got = 0
+    real_yielded = 0
+
+    for name, cfg, split_key, tag in SPECS:
         try:
+            from datasets import load_dataset
             ds = load_dataset(name, cfg, split="train", streaming=True)
         except Exception:
             continue
+
         n = 0
         try:
             for ex in ds:
                 p, c = _extract(ex, split_key)
-                if p and c:
-                    yield p, c, tag
-                    n += 1
-                    if max_docs and n >= max_docs:
+                if not p or not c:
+                    continue
+                yield p, c, tag
+                n += 1
+                real_yielded += 1
+                if max_docs is not None and real_yielded >= max_docs:
+                    return
+                if want_tokens is not None and tok is not None:
+                    got += len(tok.encode(format_pair(p, c)).ids) + 1
+                    if got >= want_tokens:
                         return
         except Exception:
             pass
         if n > 0:
-            return
+            continue          # NEXT SOURCE - do not stop at the first one
+
+    # only reach here if every real source failed
     yield from _fallback(max_docs)
 
 
 def _extract(ex: dict, split_key: str) -> tuple[str, str]:
-    # no_robots / openhermes: chat-style
+    # no_robots: chat-style, but the FIRST message is the human turn
     if split_key == "messages":
         msgs = ex.get("messages") or []
         if len(msgs) >= 2:
             return (msgs[0].get("content", ""),
                     msgs[1].get("content", ""))
         return "", ""
+    # openhermes: conversations, value-based
     if split_key == "conversations":
         conv = ex.get("conversations") or []
         if len(conv) >= 2:
             return (conv[0].get("value", ""), conv[1].get("value", ""))
         return "", ""
-    # codealpaca: flat
-    return (ex.get("instruction", "") + ("\n" + ex.get("input", "")
-                                         if ex.get("input") else ""),
-            ex.get("output", ""))
+    # codealpaca: flat, with an optional input field
+    instr = ex.get("instruction", "")
+    inp = ex.get("input", "")
+    prompt = instr + (f"\n{inp}" if inp else "")
+    return prompt, ex.get("output", "")
 
 
 # ------------------------------------------------------------- fallback ----
@@ -647,6 +669,41 @@ def build_source(name: str, docs, tok, eos, mix: Mix, out_dir: Path,
             "docs": n_docs}
 
 
+def fit_pair(txt: str, tok, eos: int, seq: int) -> list[int] | None:
+    """Tokenize an instruction pair, keeping the COMPLETION intact.
+
+    WHY THIS EXISTS: 3.6% of pairs are longer than the 1024-token window
+    (p99 = 1800, max = 7990). Truncating from the END — the naive
+    `ids[:seq]` — cuts off the response, which is the ONLY thing SFT is
+    supposed to learn from. A pair with no completion is not a training
+    example, it is noise.
+
+    So when a pair is too long we trim the PROMPT from the front (keeping
+    the marker and the whole completion). If the completion alone still
+    does not fit, we drop the pair — it cannot be a 1024-token example.
+    """
+    ids = tok.encode(txt).ids
+    if len(ids) < 8:
+        return None
+    if len(ids) <= seq:
+        return ids
+    marker_ids = tok.encode("\n### Response:\n").ids
+    # find the LAST marker (the pair has exactly one, but be safe)
+    mpos = -1
+    for i in range(len(ids) - len(marker_ids), -1, -1):
+        if ids[i:i + len(marker_ids)] == marker_ids:
+            mpos = i
+            break
+    if mpos < 0:
+        return None                      # no marker -> not an SFT example
+    completion = ids[mpos + len(marker_ids):]
+    if len(completion) + len(marker_ids) >= seq:
+        return None                      # completion alone cannot fit
+    keep_prompt = seq - len(completion) - len(marker_ids)
+    start = max(0, mpos - keep_prompt)
+    return ids[start:mpos] + marker_ids + completion
+
+
 def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -694,17 +751,18 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     instr_texts = []
     src_counts: dict[str, int] = {}
     approx_tokens = 0
-    for prompt, completion, tag in iter_dataset(None):
+    # iter_dataset now uses ALL THREE real sources and stops when the token
+    # target is met. The old version returned after the first source that
+    # yielded, which produced a 50x shortfall (3.6M tokens for a 180M share).
+    for prompt, completion, tag in iter_dataset(want_tokens=want_instr_tokens,
+                                                tok=tok):
         txt = format_pair(prompt, completion)
         instr_texts.append(txt)
         src_counts[tag] = src_counts.get(tag, 0) + 1
-        # real tokenization, not a char heuristic
         approx_tokens += len(tok.encode(txt).ids) + 1
         if len(instr_texts) % 20_000 == 0:
             log(f"    instructions: {len(instr_texts):,} "
                 f"(~{approx_tokens:,} tok)")
-        if approx_tokens >= want_instr_tokens:
-            break
     if not instr_texts:
         raise SystemExit("no instruction data available - refusing to build")
     log(f"  instruction pairs: {len(instr_texts):,}  sources: {src_counts}  "
@@ -717,12 +775,13 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     itr = ShardWriter(out_dir, "instructions.train")
     iev = ShardWriter(out_dir, "instructions.eval")
     n_instr = 0
+    n_dropped = 0
     stride = max(2, int(1 / mix.eval_frac))
     for i, txt in enumerate(instr_texts):
-        ids = tok.encode(txt).ids
-        if len(ids) < 8:
+        ids = fit_pair(txt, tok, eos, mix.seq)
+        if ids is None:
+            n_dropped += 1
             continue
-        ids = ids[:mix.seq]
         pos = i % stride
         if pos == 0:
             is_eval = True
@@ -734,9 +793,11 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
         n_instr += len(ids) + 1
     n_it = itr.join(out_dir / "shard_instructions_train_u16.bin")
     n_ie = iev.join(out_dir / "shard_instructions_eval_u16.bin")
-    log(f"  instructions: {n_instr:,} tok (train {n_it:,}, eval {n_ie:,})")
+    log(f"  instructions: {n_instr:,} tok (train {n_it:,}, eval {n_ie:,}, "
+        f"dropped-too-long {n_dropped:,})")
     stats.append({"source": "instructions", "tokens": n_instr,
                   "train": n_it, "eval": n_ie, "docs": len(instr_texts),
+                  "dropped_too_long": n_dropped,
                   "subsources": src_counts})
 
     # drills — scaled to fill mix.drills of the token mix.
