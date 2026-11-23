@@ -126,8 +126,18 @@ def iter_dataset(max_docs: int | None = None,
     # So each source is scanned at most MAX_SCAN_ROWS rows, and the whole
     # call at most MAX_TOTAL_SCAN rows. A source that cannot fill its
     # budget within the cap is skipped - the next source gets the room.
-    MAX_SCAN_ROWS = 60_000
-    MAX_TOTAL_SCAN = 240_000
+    #
+    # THE CAPS ARE RAISED for the isolated instructions kernel: its target
+    # is 180M tokens, split .15/.45/.40 across no_robots / openhermes /
+    # codealpaca = 27M / 81M / 72M tokens. At ~500 tokens per pair, that
+    # is ~54k / 162k / 144k PAIRS. The old 60k-per-source cap could not
+    # reach openhermes's 81M-token budget, so that source would have been
+    # cut short and the mix would shift again.
+    #
+    # The caps are still finite (that was the OOM fix) - they are just
+    # sized to the actual target.
+    MAX_SCAN_ROWS = 200_000
+    MAX_TOTAL_SCAN = 500_000
 
     # A ZERO TOKEN BUDGET MEANS "NOTHING", regardless of whether a
     # tokenizer was supplied. This matters because the budget check used
