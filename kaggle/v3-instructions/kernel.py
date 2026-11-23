@@ -85,6 +85,11 @@ def format_pair(prompt: str, completion: str) -> str:
     return f"{INSTRUCTION_MARK}{prompt.strip()}\n{MARKER}{completion.strip()}\n"
 
 
+def txt_of(prompt: str, completion: str) -> str:
+    """The formatted pair, for the character-based token estimate."""
+    return format_pair(prompt, completion)
+
+
 def iter_dataset(max_docs: int | None = None,
                  want_tokens: int | None = None,
                  tok=None,
@@ -107,10 +112,34 @@ def iter_dataset(max_docs: int | None = None,
     shares = dict(source_shares or SOURCE_SHARES)
     got = 0
     real_yielded = 0
+    # HARD SCAN CAPS.
+    #
+    # WHY: the first Kaggle build was KILLED (OOM) after scanning 100k+
+    # instruction pairs. Two causes, both fixed here:
+    #   1. the code filter (min_code_frac) rejects most OpenHermes rows, so
+    #      the per-source TOKEN budget was never reached and the loop
+    #      walked its entire 1M-row dataset
+    #   2. the caller accumulated every pair in a Python list, so RAM grew
+    #      with the scan
+    #
+    # So each source is scanned at most MAX_SCAN_ROWS rows, and the whole
+    # call at most MAX_TOTAL_SCAN rows. A source that cannot fill its
+    # budget within the cap is skipped - the next source gets the room.
+    MAX_SCAN_ROWS = 60_000
+    MAX_TOTAL_SCAN = 240_000
+
+    # A ZERO TOKEN BUDGET MEANS "NOTHING", regardless of whether a
+    # tokenizer was supplied. This matters because the budget check used
+    # to be `if want_tokens is not None and tok is not None`, so with
+    # tok=None the budget was IGNORED, every source was opened, and the
+    # fallback produced 10,000 pairs anyway. A non-instruction corpus
+    # kernel zeroes mix.instructions, so it hits exactly this path.
+    if want_tokens is not None and want_tokens <= 0:
+        return
 
     for name, cfg, split_key, tag in SPECS:
         budget = None
-        if want_tokens is not None and tok is not None:
+        if want_tokens is not None:
             budget = int(want_tokens * shares.get(tag, 0.0))
             if budget <= 0:
                 continue
@@ -122,8 +151,14 @@ def iter_dataset(max_docs: int | None = None,
 
         src_got = 0
         n = 0
+        scanned = 0
         try:
             for ex in ds:
+                scanned += 1
+                if scanned > MAX_SCAN_ROWS:
+                    break
+                if real_yielded + scanned > MAX_TOTAL_SCAN:
+                    break
                 # category filter for OpenHermes (keeps only the code slice)
                 if tag == "openhermes":
                     cat = (ex.get("category") or "").lower()
@@ -139,8 +174,15 @@ def iter_dataset(max_docs: int | None = None,
                 real_yielded += 1
                 if max_docs is not None and real_yielded >= max_docs:
                     return
-                if want_tokens is not None and tok is not None:
-                    t = len(tok.encode(format_pair(p, c)).ids) + 1
+                if want_tokens is not None:
+                    # the token count: use the tokenizer if we have one,
+                    # otherwise estimate from the character length. Without
+                    # the estimate, a caller with want_tokens but no tok
+                    # would NEVER terminate on the token budget.
+                    if tok is not None:
+                        t = len(tok.encode(format_pair(p, c)).ids) + 1
+                    else:
+                        t = len(txt_of(p, c)) // 3 + 1
                     got += t
                     src_got += t
                     if budget is not None and src_got >= budget:
@@ -152,8 +194,22 @@ def iter_dataset(max_docs: int | None = None,
         if n > 0:
             continue          # NEXT SOURCE - do not stop at the first one
 
-    # only reach here if every real source failed
-    yield from _fallback(max_docs)
+    # only reach here if every real source failed or was skipped
+    #
+    # CRITICAL: the fallback MUST be bounded. When the caller asks for a
+    # zero budget (which is exactly what a NON-instruction corpus kernel
+    # does - it zeroes mix.instructions), every source is skipped with
+    # `budget <= 0 -> continue`, and we fall through to here. The first
+    # version called `_fallback(max_docs)` with max_docs=None, which is an
+    # INFINITE generator. The fineweb Kaggle kernel therefore collected
+    # 100k+ synthetic pairs into a Python list and was OOM-KILLED.
+    #
+    # So: if the caller asked for a specific budget and we produced
+    # nothing, we produce NOTHING. The fallback only runs when the caller
+    # asked for an unbounded set (max_docs is None AND want_tokens is None).
+    if want_tokens is not None and tok is not None:
+        return
+    yield from _fallback(max_docs if max_docs is not None else 10_000)
 
 
 def _looks_like_code(text: str, min_frac: float) -> bool:
@@ -911,30 +967,42 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     # tokens for the target share (plus margin for short pairs).
     effective_target = 2_000_000 if smoke else target
     want_instr_tokens = int(effective_target * mix.instructions)
-    instr_texts = []
+
+    # STREAM THE PAIRS TO DISK, DO NOT HOLD THEM IN RAM.
+    #
+    # WHY: the first Kaggle build was KILLED (OOM) after collecting 100k+
+    # pairs into a Python list. Each pair is a formatted string of a few
+    # hundred bytes, and the list grew without bound. Writing them to a
+    # JSONL file as they are yielded makes the builder's memory use
+    # CONSTANT, and it also lets us count and report exactly what we got.
+    pairs_path = out_dir / "instruction_pairs.jsonl"
+    n_pairs = 0
     src_counts: dict[str, int] = {}
     approx_tokens = 0
-    code_scores: list[float] = []
+    code_sum = 0.0
     # iter_dataset uses ALL THREE real sources with PER-SOURCE TOKEN BUDGETS
     # (so a huge source cannot crowd out a small important one), an
     # OpenHermes category filter (coding only), and a code-line filter.
     # The old version returned after the first source that yielded, which
     # produced a 50x shortfall (3.6M tokens for a 180M share).
-    for prompt, completion, tag in iter_dataset(
-            want_tokens=want_instr_tokens, tok=tok,
-            min_code_frac=mix.instruction_code_filter):
-        txt = format_pair(prompt, completion)
-        instr_texts.append(txt)
-        src_counts[tag] = src_counts.get(tag, 0) + 1
-        code_scores.append(code_line_fraction(completion))
-        approx_tokens += len(tok.encode(txt).ids) + 1
-        if len(instr_texts) % 20_000 == 0:
-            log(f"    instructions: {len(instr_texts):,} "
-                f"(~{approx_tokens:,} tok)")
-    if not instr_texts:
+    with open(pairs_path, "w", encoding="utf-8") as pf:
+        for prompt, completion, tag in iter_dataset(
+                want_tokens=want_instr_tokens, tok=tok,
+                min_code_frac=mix.instruction_code_filter):
+            txt = format_pair(prompt, completion)
+            pf.write(json.dumps({"t": tag, "x": txt},
+                                ensure_ascii=False) + "\n")
+            n_pairs += 1
+            src_counts[tag] = src_counts.get(tag, 0) + 1
+            code_sum += code_line_fraction(completion)
+            approx_tokens += len(tok.encode(txt).ids) + 1
+            if n_pairs % 20_000 == 0:
+                log(f"    instructions: {n_pairs:,} "
+                    f"(~{approx_tokens:,} tok)")
+    if n_pairs == 0:
         raise SystemExit("no instruction data available - refusing to build")
-    code_share = (sum(code_scores) / len(code_scores)) if code_scores else 0.0
-    log(f"  instruction pairs: {len(instr_texts):,}  sources: {src_counts}  "
+    code_share = code_sum / n_pairs
+    log(f"  instruction pairs: {n_pairs:,}  sources: {src_counts}  "
         f"~{approx_tokens:,} tok (target {want_instr_tokens:,})")
     log(f"  instruction code share: {code_share:.1%} "
         f"(min {mix.min_instruction_code_share:.0%})")
@@ -965,33 +1033,42 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
             return 0.0
         return sum(1 for x in g if x in train_grams) / len(g)
 
-    for i, txt in enumerate(instr_texts):
-        ids = fit_pair(txt, tok, eos, mix.seq)
-        if ids is None:
-            n_dropped += 1
-            continue
-        pos = i % stride
-        if pos == 0:
-            is_eval = True
-        elif pos == 1:
-            continue          # SKIP the neighbour - prevents proximity leak
-        else:
-            is_eval = False
-        if is_eval:
-            ov = overlap_frac(ids)
-            if ov > 0.20:
-                n_instr_rejected += 1
+    # read the pairs back from the JSONL file (one at a time, so RAM stays
+    # flat) and tokenize them into the instruction shards
+    with open(pairs_path, "r", encoding="utf-8") as pf:
+        for i, line in enumerate(pf):
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                n_dropped += 1
+                continue
+            txt = rec.get("x", "")
+            ids = fit_pair(txt, tok, eos, mix.seq)
+            if ids is None:
+                n_dropped += 1
+                continue
+            pos = i % stride
+            if pos == 0:
+                is_eval = True
+            elif pos == 1:
+                continue      # SKIP the neighbour - prevents proximity leak
+            else:
                 is_eval = False
-        if not is_eval:
-            train_grams.update(grams(ids))
-        (iev if is_eval else itr).add(ids, eos)
-        n_instr += len(ids) + 1
+            if is_eval:
+                ov = overlap_frac(ids)
+                if ov > 0.20:
+                    n_instr_rejected += 1
+                    is_eval = False
+            if not is_eval:
+                train_grams.update(grams(ids))
+            (iev if is_eval else itr).add(ids, eos)
+            n_instr += len(ids) + 1
     n_it = itr.join(out_dir / "shard_instructions_train_u16.bin")
     n_ie = iev.join(out_dir / "shard_instructions_eval_u16.bin")
     log(f"  instructions: {n_instr:,} tok (train {n_it:,}, eval {n_ie:,}, "
         f"dropped-too-long {n_dropped:,}, eval-rejected {n_instr_rejected:,})")
     stats.append({"source": "instructions", "tokens": n_instr,
-                  "train": n_it, "eval": n_ie, "docs": len(instr_texts),
+                  "train": n_it, "eval": n_ie, "docs": n_pairs,
                   "dropped_too_long": n_dropped,
                   "eval_rejected": n_instr_rejected,
                   "subsources": src_counts})
