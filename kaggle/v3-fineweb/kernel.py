@@ -125,8 +125,18 @@ def iter_dataset(max_docs: int | None = None,
     # So each source is scanned at most MAX_SCAN_ROWS rows, and the whole
     # call at most MAX_TOTAL_SCAN rows. A source that cannot fill its
     # budget within the cap is skipped - the next source gets the room.
-    MAX_SCAN_ROWS = 60_000
-    MAX_TOTAL_SCAN = 240_000
+    #
+    # THE CAPS ARE RAISED for the isolated instructions kernel: its target
+    # is 180M tokens, split .15/.45/.40 across no_robots / openhermes /
+    # codealpaca = 27M / 81M / 72M tokens. At ~500 tokens per pair, that
+    # is ~54k / 162k / 144k PAIRS. The old 60k-per-source cap could not
+    # reach openhermes's 81M-token budget, so that source would have been
+    # cut short and the mix would shift again.
+    #
+    # The caps are still finite (that was the OOM fix) - they are just
+    # sized to the actual target.
+    MAX_SCAN_ROWS = 200_000
+    MAX_TOTAL_SCAN = 500_000
 
     # A ZERO TOKEN BUDGET MEANS "NOTHING", regardless of whether a
     # tokenizer was supplied. This matters because the budget check used
@@ -1304,9 +1314,9 @@ mix = Mix(seed=13)
 
 # This kernel owns ONE source. Zero out every other share so the builder
 # does not waste time building shards we do not need.
-_all = {{"fineweb": mix.fineweb, "python": mix.python,
+_all = {"fineweb": mix.fineweb, "python": mix.python,
         "wikipedia": mix.wikipedia, "stories": mix.stories,
-        "instructions": mix.instructions, "drills": mix.drills}}
+        "instructions": mix.instructions, "drills": mix.drills}
 for _k in list(_all):
     if _k != SRC:
         setattr(mix, _k, 0.0)
@@ -1329,7 +1339,7 @@ if ok:
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True, exist_ok=True)
-    _wanted = [f"shard_{{SRC}}_train_u16.bin", f"shard_{{SRC}}_eval_u16.bin"]
+    _wanted = [f"shard_{SRC}_train_u16.bin", f"shard_{SRC}_eval_u16.bin"]
     if SRC == "instructions":
         _wanted = ["shard_instructions_train_u16.bin",
                    "shard_instructions_eval_u16.bin"]
@@ -1338,7 +1348,7 @@ if ok:
         _p = OUT / _f
         if _p.exists():
             shutil.copyfile(_p, stage / _f)
-            print(f"  staged {{_f}} ({{_p.stat().st_size/1e6:.1f}} MB)", flush=True)
+            print(f"  staged {_f} ({_p.stat().st_size/1e6:.1f} MB)", flush=True)
             _n += 1
     # the tokenizer must travel with the shards
     _tok = OUT / "tokenizer-32k-digit.json"
@@ -1347,15 +1357,15 @@ if ok:
         print("  staged tokenizer-32k-digit.json", flush=True)
     if _meta.exists():
         shutil.copyfile(_meta, stage / "meta.json")
-    print(f"staged {{_n}} shards", flush=True)
+    print(f"staged {_n} shards", flush=True)
 
     # dataset metadata
-    (stage / "dataset-metadata.json").write_text(json.dumps({{
-        "title": f"corpus v3 {{SRC}}",
-        "id": f"{{DATASET_SLUG}}",
-        "licenses": [{{"name": "CC0-1.0"}}],
+    (stage / "dataset-metadata.json").write_text(json.dumps({
+        "title": f"corpus v3 {SRC}",
+        "id": f"{DATASET_SLUG}",
+        "licenses": [{"name": "CC0-1.0"}],
         "isPrivate": True,
-    }}, indent=2), encoding="utf-8")
+    }, indent=2), encoding="utf-8")
 
     # the Kaggle API needs credentials; the kernel has them at
     # /root/.kaggle/kaggle.json or via KAGGLE_API_TOKEN

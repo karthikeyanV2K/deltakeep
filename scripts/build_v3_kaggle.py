@@ -233,7 +233,7 @@ def build_kernel_py(source: str, target: int, account: str) -> str:
             + instructions
             + "\n\n"
             + builder
-            + FOOTER)
+            + FOOTER.format(source=source, target=target, slug=slug))
 
 
 def main() -> None:
