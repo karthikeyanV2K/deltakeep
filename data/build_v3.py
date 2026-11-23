@@ -672,30 +672,42 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     # tokens for the target share (plus margin for short pairs).
     effective_target = 2_000_000 if smoke else target
     want_instr_tokens = int(effective_target * mix.instructions)
-    instr_texts = []
+
+    # STREAM THE PAIRS TO DISK, DO NOT HOLD THEM IN RAM.
+    #
+    # WHY: the first Kaggle build was KILLED (OOM) after collecting 100k+
+    # pairs into a Python list. Each pair is a formatted string of a few
+    # hundred bytes, and the list grew without bound. Writing them to a
+    # JSONL file as they are yielded makes the builder's memory use
+    # CONSTANT, and it also lets us count and report exactly what we got.
+    pairs_path = out_dir / "instruction_pairs.jsonl"
+    n_pairs = 0
     src_counts: dict[str, int] = {}
     approx_tokens = 0
-    code_scores: list[float] = []
+    code_sum = 0.0
     # iter_dataset uses ALL THREE real sources with PER-SOURCE TOKEN BUDGETS
     # (so a huge source cannot crowd out a small important one), an
     # OpenHermes category filter (coding only), and a code-line filter.
     # The old version returned after the first source that yielded, which
     # produced a 50x shortfall (3.6M tokens for a 180M share).
-    for prompt, completion, tag in iter_dataset(
-            want_tokens=want_instr_tokens, tok=tok,
-            min_code_frac=mix.instruction_code_filter):
-        txt = format_pair(prompt, completion)
-        instr_texts.append(txt)
-        src_counts[tag] = src_counts.get(tag, 0) + 1
-        code_scores.append(code_line_fraction(completion))
-        approx_tokens += len(tok.encode(txt).ids) + 1
-        if len(instr_texts) % 20_000 == 0:
-            log(f"    instructions: {len(instr_texts):,} "
-                f"(~{approx_tokens:,} tok)")
-    if not instr_texts:
+    with open(pairs_path, "w", encoding="utf-8") as pf:
+        for prompt, completion, tag in iter_dataset(
+                want_tokens=want_instr_tokens, tok=tok,
+                min_code_frac=mix.instruction_code_filter):
+            txt = format_pair(prompt, completion)
+            pf.write(json.dumps({"t": tag, "x": txt},
+                                ensure_ascii=False) + "\n")
+            n_pairs += 1
+            src_counts[tag] = src_counts.get(tag, 0) + 1
+            code_sum += code_line_fraction(completion)
+            approx_tokens += len(tok.encode(txt).ids) + 1
+            if n_pairs % 20_000 == 0:
+                log(f"    instructions: {n_pairs:,} "
+                    f"(~{approx_tokens:,} tok)")
+    if n_pairs == 0:
         raise SystemExit("no instruction data available - refusing to build")
-    code_share = (sum(code_scores) / len(code_scores)) if code_scores else 0.0
-    log(f"  instruction pairs: {len(instr_texts):,}  sources: {src_counts}  "
+    code_share = code_sum / n_pairs
+    log(f"  instruction pairs: {n_pairs:,}  sources: {src_counts}  "
         f"~{approx_tokens:,} tok (target {want_instr_tokens:,})")
     log(f"  instruction code share: {code_share:.1%} "
         f"(min {mix.min_instruction_code_share:.0%})")
@@ -726,33 +738,42 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
             return 0.0
         return sum(1 for x in g if x in train_grams) / len(g)
 
-    for i, txt in enumerate(instr_texts):
-        ids = fit_pair(txt, tok, eos, mix.seq)
-        if ids is None:
-            n_dropped += 1
-            continue
-        pos = i % stride
-        if pos == 0:
-            is_eval = True
-        elif pos == 1:
-            continue          # SKIP the neighbour - prevents proximity leak
-        else:
-            is_eval = False
-        if is_eval:
-            ov = overlap_frac(ids)
-            if ov > 0.20:
-                n_instr_rejected += 1
+    # read the pairs back from the JSONL file (one at a time, so RAM stays
+    # flat) and tokenize them into the instruction shards
+    with open(pairs_path, "r", encoding="utf-8") as pf:
+        for i, line in enumerate(pf):
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                n_dropped += 1
+                continue
+            txt = rec.get("x", "")
+            ids = fit_pair(txt, tok, eos, mix.seq)
+            if ids is None:
+                n_dropped += 1
+                continue
+            pos = i % stride
+            if pos == 0:
+                is_eval = True
+            elif pos == 1:
+                continue      # SKIP the neighbour - prevents proximity leak
+            else:
                 is_eval = False
-        if not is_eval:
-            train_grams.update(grams(ids))
-        (iev if is_eval else itr).add(ids, eos)
-        n_instr += len(ids) + 1
+            if is_eval:
+                ov = overlap_frac(ids)
+                if ov > 0.20:
+                    n_instr_rejected += 1
+                    is_eval = False
+            if not is_eval:
+                train_grams.update(grams(ids))
+            (iev if is_eval else itr).add(ids, eos)
+            n_instr += len(ids) + 1
     n_it = itr.join(out_dir / "shard_instructions_train_u16.bin")
     n_ie = iev.join(out_dir / "shard_instructions_eval_u16.bin")
     log(f"  instructions: {n_instr:,} tok (train {n_it:,}, eval {n_ie:,}, "
         f"dropped-too-long {n_dropped:,}, eval-rejected {n_instr_rejected:,})")
     stats.append({"source": "instructions", "tokens": n_instr,
-                  "train": n_it, "eval": n_ie, "docs": len(instr_texts),
+                  "train": n_it, "eval": n_ie, "docs": n_pairs,
                   "dropped_too_long": n_dropped,
                   "eval_rejected": n_instr_rejected,
                   "subsources": src_counts})

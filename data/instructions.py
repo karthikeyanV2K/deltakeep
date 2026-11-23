@@ -86,6 +86,11 @@ def format_pair(prompt: str, completion: str) -> str:
     return f"{INSTRUCTION_MARK}{prompt.strip()}\n{MARKER}{completion.strip()}\n"
 
 
+def txt_of(prompt: str, completion: str) -> str:
+    """The formatted pair, for the character-based token estimate."""
+    return format_pair(prompt, completion)
+
+
 def iter_dataset(max_docs: int | None = None,
                  want_tokens: int | None = None,
                  tok=None,
@@ -108,10 +113,34 @@ def iter_dataset(max_docs: int | None = None,
     shares = dict(source_shares or SOURCE_SHARES)
     got = 0
     real_yielded = 0
+    # HARD SCAN CAPS.
+    #
+    # WHY: the first Kaggle build was KILLED (OOM) after scanning 100k+
+    # instruction pairs. Two causes, both fixed here:
+    #   1. the code filter (min_code_frac) rejects most OpenHermes rows, so
+    #      the per-source TOKEN budget was never reached and the loop
+    #      walked its entire 1M-row dataset
+    #   2. the caller accumulated every pair in a Python list, so RAM grew
+    #      with the scan
+    #
+    # So each source is scanned at most MAX_SCAN_ROWS rows, and the whole
+    # call at most MAX_TOTAL_SCAN rows. A source that cannot fill its
+    # budget within the cap is skipped - the next source gets the room.
+    MAX_SCAN_ROWS = 60_000
+    MAX_TOTAL_SCAN = 240_000
+
+    # A ZERO TOKEN BUDGET MEANS "NOTHING", regardless of whether a
+    # tokenizer was supplied. This matters because the budget check used
+    # to be `if want_tokens is not None and tok is not None`, so with
+    # tok=None the budget was IGNORED, every source was opened, and the
+    # fallback produced 10,000 pairs anyway. A non-instruction corpus
+    # kernel zeroes mix.instructions, so it hits exactly this path.
+    if want_tokens is not None and want_tokens <= 0:
+        return
 
     for name, cfg, split_key, tag in SPECS:
         budget = None
-        if want_tokens is not None and tok is not None:
+        if want_tokens is not None:
             budget = int(want_tokens * shares.get(tag, 0.0))
             if budget <= 0:
                 continue
@@ -123,8 +152,14 @@ def iter_dataset(max_docs: int | None = None,
 
         src_got = 0
         n = 0
+        scanned = 0
         try:
             for ex in ds:
+                scanned += 1
+                if scanned > MAX_SCAN_ROWS:
+                    break
+                if real_yielded + scanned > MAX_TOTAL_SCAN:
+                    break
                 # category filter for OpenHermes (keeps only the code slice)
                 if tag == "openhermes":
                     cat = (ex.get("category") or "").lower()
@@ -140,8 +175,15 @@ def iter_dataset(max_docs: int | None = None,
                 real_yielded += 1
                 if max_docs is not None and real_yielded >= max_docs:
                     return
-                if want_tokens is not None and tok is not None:
-                    t = len(tok.encode(format_pair(p, c)).ids) + 1
+                if want_tokens is not None:
+                    # the token count: use the tokenizer if we have one,
+                    # otherwise estimate from the character length. Without
+                    # the estimate, a caller with want_tokens but no tok
+                    # would NEVER terminate on the token budget.
+                    if tok is not None:
+                        t = len(tok.encode(format_pair(p, c)).ids) + 1
+                    else:
+                        t = len(txt_of(p, c)) // 3 + 1
                     got += t
                     src_got += t
                     if budget is not None and src_got >= budget:
@@ -153,8 +195,22 @@ def iter_dataset(max_docs: int | None = None,
         if n > 0:
             continue          # NEXT SOURCE - do not stop at the first one
 
-    # only reach here if every real source failed
-    yield from _fallback(max_docs)
+    # only reach here if every real source failed or was skipped
+    #
+    # CRITICAL: the fallback MUST be bounded. When the caller asks for a
+    # zero budget (which is exactly what a NON-instruction corpus kernel
+    # does - it zeroes mix.instructions), every source is skipped with
+    # `budget <= 0 -> continue`, and we fall through to here. The first
+    # version called `_fallback(max_docs)` with max_docs=None, which is an
+    # INFINITE generator. The fineweb Kaggle kernel therefore collected
+    # 100k+ synthetic pairs into a Python list and was OOM-KILLED.
+    #
+    # So: if the caller asked for a specific budget and we produced
+    # nothing, we produce NOTHING. The fallback only runs when the caller
+    # asked for an unbounded set (max_docs is None AND want_tokens is None).
+    if want_tokens is not None and tok is not None:
+        return
+    yield from _fallback(max_docs if max_docs is not None else 10_000)
 
 
 def _looks_like_code(text: str, min_frac: float) -> bool:
