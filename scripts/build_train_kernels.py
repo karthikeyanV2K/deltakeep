@@ -99,6 +99,10 @@ CKPT_EVERY = 250
 OUT = Path("/kaggle/working/ckpts")
 OUT.mkdir(parents=True, exist_ok=True)
 
+# the checkpoint dataset this arm will upload (ARM 3 attaches it)
+CKPT_TITLE = "{ckpt_title}"
+CKPT_SLUG = "{ckpt_slug}"
+
 
 def log(msg):
     print(f"{{time.strftime('%H:%M:%S')}} {{msg}}", flush=True)
@@ -475,12 +479,48 @@ while step < steps:
             log(f"  ckpt saved step_{{step}}.pt")
 
 log(f"[pretrain] done at step {{step}}")
+
+# ============================================================================
+# UPLOAD THE CHECKPOINT AS A DATASET
+# ============================================================================
+# ARM 3 (the SFT) needs this checkpoint. It cannot come through the
+# kernel-output path: a 3.4 GB checkpoint exceeds what the Kaggle CLI
+# will download, and that is exactly how the first corpus build failed
+# (the build SUCCEEDED, the download failed).
+#
+# So we upload it as a DATASET, and ARM 3 ATTACHES it as a read-only input.
+# The slug is {ckpt_slug}.
+if step > 0:
+    stage = Path("/kaggle/working/ckpt_ds")
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(OUT / "latest.pt", stage / "latest.pt")
+    log(f"  staged latest.pt "
+        f"{{(stage / 'latest.pt').stat().st_size / 1e6:.1f}} MB")
+    (stage / "dataset-metadata.json").write_text(json.dumps({{
+        "title": "{ckpt_title}",
+        "id": "{ckpt_slug}",
+        "licenses": [{{"name": "CC0-1.0"}}],
+        "isPrivate": True,
+    }}, indent=2), encoding="utf-8")
+    _tokfile = Path("/root/.kaggle/access_token")
+    if _tokfile.exists():
+        os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
+    r = subprocess.run([sys.executable, "-m", "kaggle", "datasets", "create",
+                        "-p", str(stage), "-r", "zip", "--dir-mode", "zip"],
+                       capture_output=True, text=True)
+    log(f"DATASET_CREATE (checkpoint) rc {{r.returncode}}")
+    print((r.stdout or "")[-1200:], flush=True)
+    print((r.stderr or "")[-1200:], flush=True)
 '''
 
 
 def build_pretrain_kernel(arm: str, seed: int, seat: bool,
                            tokens: int = 178_416_000,
-                           batch: int = 8) -> str:
+                           batch: int = 8,
+                           ckpt_owner: str = "karthikeyanv2k",
+                           ckpt_title: str = "") -> str:
     # the retention + model sources, with the config forced to 96M
     retention = strip_future(RETENTION_SRC)
     model_src = strip_future(MODEL_SRC)
@@ -499,9 +539,12 @@ def build_pretrain_kernel(arm: str, seed: int, seat: bool,
         "            from seat import SeatAddress",
         "            SeatAddress = None")
     steps = tokens // 32768
+    if not ckpt_title:
+        ckpt_title = f"dk {arm} ckpt"
+    ckpt_slug = f"{ckpt_owner}/{ckpt_title.replace(' ', '-')}"
     return (PRETRAIN_KERNEL.format(
         arm=arm, seed=seed, seat=seat, tokens=tokens, steps=steps,
-        batch=batch)
+        batch=batch, ckpt_title=ckpt_title, ckpt_slug=ckpt_slug)
         + retention
         + "\n\n"
         + model_src
@@ -527,7 +570,8 @@ def main() -> None:
         out_dir = ROOT / "kaggle" / f"dk-{arm}"
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        code = build_pretrain_kernel(arm, seed, seat, a.tokens)
+        code = build_pretrain_kernel(arm, seed, seat, a.tokens,
+                                     ckpt_owner=owner)
         (out_dir / "kernel.py").write_text(code, encoding="utf-8")
 
         title = f"dk {arm}"

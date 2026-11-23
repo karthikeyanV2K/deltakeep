@@ -25,6 +25,10 @@ CKPT_EVERY = 250
 OUT = Path("/kaggle/working/ckpts")
 OUT.mkdir(parents=True, exist_ok=True)
 
+# the checkpoint dataset this arm will upload (ARM 3 attaches it)
+CKPT_TITLE = "dk pretrain-s13 ckpt"
+CKPT_SLUG = "karthikeyanv2k/dk-pretrain-s13-ckpt"
+
 
 def log(msg):
     print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
@@ -802,3 +806,37 @@ while step < steps:
             log(f"  ckpt saved step_{{step}}.pt")
 
 log(f"[pretrain] done at step {{step}}")
+
+# ============================================================================
+# UPLOAD THE CHECKPOINT AS A DATASET
+# ============================================================================
+# ARM 3 (the SFT) needs this checkpoint. It cannot come through the
+# kernel-output path: a 3.4 GB checkpoint exceeds what the Kaggle CLI
+# will download, and that is exactly how the first corpus build failed
+# (the build SUCCEEDED, the download failed).
+#
+# So we upload it as a DATASET, and ARM 3 ATTACHES it as a read-only input.
+# The slug is {ckpt_slug}.
+if step > 0:
+    stage = Path("/kaggle/working/ckpt_ds")
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(OUT / "latest.pt", stage / "latest.pt")
+    log(f"  staged latest.pt "
+        f"{{(stage / 'latest.pt').stat().st_size / 1e6:.1f}} MB")
+    (stage / "dataset-metadata.json").write_text(json.dumps({{
+        "title": "{ckpt_title}",
+        "id": "{ckpt_slug}",
+        "licenses": [{{"name": "CC0-1.0"}}],
+        "isPrivate": True,
+    }}, indent=2), encoding="utf-8")
+    _tokfile = Path("/root/.kaggle/access_token")
+    if _tokfile.exists():
+        os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
+    r = subprocess.run([sys.executable, "-m", "kaggle", "datasets", "create",
+                        "-p", str(stage), "-r", "zip", "--dir-mode", "zip"],
+                       capture_output=True, text=True)
+    log(f"DATASET_CREATE (checkpoint) rc {{r.returncode}}")
+    print((r.stdout or "")[-1200:], flush=True)
+    print((r.stderr or "")[-1200:], flush=True)

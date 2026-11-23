@@ -412,7 +412,10 @@ def main() -> None:
     code = build_sft_kernel()
     (out_dir / "kernel.py").write_text(code, encoding="utf-8")
 
-    # the corpus datasets + ARM 1's checkpoint dataset
+    # the corpus datasets + ARM 1's checkpoint dataset.
+    # The slug MUST match what the pretrain kernel uploads:
+    #   build_train_kernels.py -> ckpt_title = "dk pretrain-s13 ckpt"
+    #   -> slug = "karthikeyanv2k/dk-pretrain-s13-ckpt"
     from build_train_kernels import CORPUS_DATASETS
     ds_sources = list(CORPUS_DATASETS.values())
     ds_sources.append("karthikeyanv2k/dk-pretrain-s13-ckpt")
