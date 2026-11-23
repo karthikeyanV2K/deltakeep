@@ -77,17 +77,24 @@ def main() -> None:
     print("     " + "-" * 66)
     arms = [("ARM 1 base", 5444), ("ARM 2 seed ctrl", 5444),
             ("ARM 4 precision", 5444)]
+    # pretrain_h is the time for ONE arm. Each arm runs on its OWN
+    # account with its OWN 30h, so the three are independent - not three
+    # slices of one pool. (This was the accounting bug: summing them
+    # gave 90h for one account.)
     pretrain_h = 0.0
     for name, steps in arms:
         toks = steps * TOK_PER_STEP
         h = toks / TOK_S_PER_2XT4 / 3600
-        pretrain_h += h
-        print(f"     {name:18s} {steps:>7,} {toks:>14,} {h:>7.2f}h")
-    print(f"     {'SUBTOTAL (parallel on 3 accounts)':40s} "
-          f"{pretrain_h:>7.2f}h wall clock")
+        pretrain_h = max(pretrain_h, h)
+        print(f"     {name:18s} {steps:>7,} {toks:>14,} {h:>7.2f}h "
+              f"(its own account)")
+    print(f"     {'WALL CLOCK (3 accounts in parallel)':40s} "
+          f"{pretrain_h:>7.2f}h")
     print()
     print("     These run IN PARALLEL on 3 accounts, so the wall-clock")
-    print(f"     cost is {pretrain_h:.1f}h, not {pretrain_h:.1f}h x 3.")
+    print(f"     cost is {pretrain_h:.1f}h. The QUOTA cost is also")
+    print(f"     {pretrain_h:.1f}h per account (each has its own 30h),")
+    print(f"     NOT {pretrain_h*3:.1f}h from one pool.")
     print()
 
     # ---- JOB 2: SFT ----------------------------------------------------
