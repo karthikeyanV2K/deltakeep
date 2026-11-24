@@ -294,10 +294,16 @@ def main(*_a, **_k):
         "isPrivate": True,
     }, indent=2), encoding="utf-8")
 
+    # THE UPLOAD FIX: the kernel's kaggle CLI is 2.0.2 (broken).
+    # We must UPGRADE it first, then use the 'kaggle' command directly
+    # (not 'python -m kaggle' which fails with "No module named kaggle.__main__").
+    print("  upgrading kaggle CLI...", flush=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-U", "kaggle"],
+                   capture_output=True, text=True)
     _tokfile = Path("/root/.kaggle/access_token")
     if _tokfile.exists():
         os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
-    r = subprocess.run([sys.executable, "-m", "kaggle", "datasets", "create",
+    r = subprocess.run(["kaggle", "datasets", "create",
                         "-p", str(stage), "-r", "zip", "--dir-mode", "zip"],
                        capture_output=True, text=True)
     print("DATASET_CREATE rc", r.returncode, flush=True)
