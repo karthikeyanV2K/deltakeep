@@ -933,20 +933,45 @@ def fit_pair(txt: str, tok, eos: int, seq: int) -> list[int] | None:
     return ids[start:mpos] + marker_ids + completion
 
 
-def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
+def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
+          tokenizer_sample=None) -> bool:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # ---- 1. tokenizer sample -------------------------------------------
     log("[1/6] collecting tokenizer sample")
+    # THE TOKENIZER SAMPLE.
+    #
+    # WHY THIS NEEDS AN UNWRAPPED SOURCE: the tokenizer's VOCABULARY must
+    # be trained on a MIX of text - prose AND code - so every kernel's
+    # tokenizer is identical and the digit-atom property holds everywhere.
+    # But the per-source isolation blocks every iterator except this
+    # kernel's own source, and the python kernel's own source (stacksmol)
+    # is not in the sample list at all. So a per-source build got
+    # "not enough text for a tokenizer" and FAILED.
+    #
+    # The fix: the driver passes `tokenizer_sample`, a function that draws
+    # from the UNWRAPPED iterators. When it is not supplied (the local
+    # build), we fall back to the in-scope iterators.
     sample: list[str] = []
-    py_docs = collect_python(2000 if smoke else 6000)
-    for d in py_docs[:600]:
-        sample.append(d[:3000])
-    for it, cap in ((iter_fineweb, 400), (iter_wikipedia, 200), (iter_stories, 400)):
-        for t in it(cap):
-            if len(sample) >= (600 if smoke else 3000):
-                break
-            sample.append(t[:3000])
+    _sample_cap = 600 if smoke else 3000
+    if tokenizer_sample is not None:
+        try:
+            for t in tokenizer_sample(_sample_cap):
+                sample.append(t[:3000])
+                if len(sample) >= _sample_cap:
+                    break
+        except Exception as e:
+            log(f"  tokenizer_sample failed: {e}")
+    if len(sample) < 50:
+        py_docs = collect_python(2000 if smoke else 6000)
+        for d in py_docs[:600]:
+            sample.append(d[:3000])
+        for it, cap in ((iter_fineweb, 400), (iter_wikipedia, 200),
+                        (iter_stories, 400)):
+            for t in it(cap):
+                if len(sample) >= _sample_cap:
+                    break
+                sample.append(t[:3000])
     if len(sample) < 50:
         raise SystemExit("not enough text for a tokenizer")
     log(f"  sample docs: {len(sample)}")
@@ -1239,6 +1264,24 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
     except Exception as e:
         log(f"  leak check error: {e}")
 
+    # THE INSTRUCTION CODE-SHARE GATE ONLY APPLIES TO BUILDS THAT
+    # INCLUDE INSTRUCTIONS.
+    #
+    # WHY: a per-source build that owns, say, fineweb has
+    # mix.instructions = 0, so code_share is 0 - and the gate would fail
+    # EVERY non-instructions kernel for a property it does not have. The
+    # gate exists to stop a PROSE assistant shipping; a kernel that does
+    # not build instructions cannot ship a prose assistant.
+    _has_instructions = mix.instructions > 0.0
+    _code_share_ok = (code_share >= mix.min_instruction_code_share
+                      if _has_instructions else True)
+
+    # THE PER-SOURCE EXACT-DUP EXEMPTIONS ONLY APPLY TO SOURCES THIS
+    # BUILD ACTUALLY PRODUCED. A kernel that does not build stories must
+    # not be judged on stories' duplicate ratio.
+    _exempt = {k: v for k, v in (mix.source_exact_exemptions or {}).items()
+               if any(s.get("source") == k for s in stats)}
+
     report = {
         "tokens_total": total_train + total_eval,
         "tokens_train": total_train,
@@ -1246,6 +1289,7 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
         "target": target,
         "vocab": tok.get_vocab_size(),
         "digit_atom": True,
+        "has_instructions": _has_instructions,
         "instruction_code_share": round(code_share, 4),
         "min_instruction_code_share": mix.min_instruction_code_share,
         "sources": stats,
@@ -1258,11 +1302,11 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
         "leak_source": leak_detail,
         "sources_over_exact_gate": over_exact,
         "sources_over_near_gate": over_near,
-        "source_exact_exemptions": mix.source_exact_exemptions,
+        "source_exact_exemptions": _exempt,
         "PASS": (not leak_found) and total_train > 0 and total_eval > 0
                 and not over_exact
                 and not over_near
-                and code_share >= mix.min_instruction_code_share,
+                and _code_share_ok,
     }
     (out_dir / "meta.json").write_text(json.dumps(report, indent=2),
                                         encoding="utf-8")
@@ -1353,6 +1397,17 @@ def _only(name, fn):
 # The mapping is EXPLICIT, because the iterator names do not match the
 # source names: iter_dataset produces the INSTRUCTIONS source, and
 # iter_stacksmol produces part of the PYTHON source.
+#
+# THE ORIGINALS ARE SAVED FIRST, because the tokenizer's vocabulary must be
+# trained on a MIX of prose and code - the same vocabulary in every
+# kernel, so the digit-atom property holds in every shard. The
+# tokenizer_sample() function in the driver draws from these.
+_ORIG = {}
+for _n in ("iter_fineweb", "iter_wikipedia", "iter_stories",
+           "iter_stacksmol", "iter_dataset", "collect_python"):
+    if _n in dir():
+        _ORIG[_n] = globals()[_n]
+
 _ITER_FOR_SOURCE = {
     "fineweb": ("fineweb",),
     "wikipedia": ("wikipedia",),
@@ -1440,7 +1495,42 @@ def main(*_a, **_k):
             raise SystemExit(f"ISOLATION BROKEN: mix.{_k}={_v} should be 0")
 
     OUT.mkdir(parents=True, exist_ok=True)
-    ok = build(mix, OUT, TARGET, smoke=False)
+
+    # THE TOKENIZER SAMPLE, FROM THE UNWRAPPED ITERATORS.
+    #
+    # WHY: the tokenizer's vocabulary must be trained on a MIX of prose and
+    # code, so every kernel's tokenizer is identical and the digit-atom
+    # property holds in every shard. But the per-source isolation blocks
+    # every iterator except this kernel's own source - and the python
+    # kernel's own source (stacksmol) is not in the sample list at all.
+    # So every per-source build failed with "not enough text for a
+    # tokenizer".
+    #
+    # We saved the originals BEFORE wrapping them, so this can draw from
+    # the full mix.
+    def _tokenizer_sample(cap=3000):
+        n = 0
+        for it, c in ((_ORIG["iter_fineweb"], 400),
+                      (_ORIG["iter_wikipedia"], 200),
+                      (_ORIG["iter_stories"], 400),
+                      (_ORIG["iter_stacksmol"], 600)):
+            try:
+                for t in it(c):
+                    yield t[:3000]
+                    n += 1
+                    if n >= cap:
+                        return
+            except Exception:
+                continue
+        # the local python crawl (a developer machine only)
+        try:
+            for d in _ORIG["collect_python"](6000)[:600]:
+                yield d[:3000]
+        except Exception:
+            pass
+
+    ok = build(mix, OUT, TARGET, smoke=False,
+               tokenizer_sample=_tokenizer_sample)
     print("BUILD_RC", ok, flush=True)
     _meta = OUT / "meta.json"
     print("META", _meta.read_text()[:6000] if _meta.exists() else "NO META",

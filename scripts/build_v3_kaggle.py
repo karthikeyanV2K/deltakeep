@@ -122,6 +122,17 @@ def _only(name, fn):
 # The mapping is EXPLICIT, because the iterator names do not match the
 # source names: iter_dataset produces the INSTRUCTIONS source, and
 # iter_stacksmol produces part of the PYTHON source.
+#
+# THE ORIGINALS ARE SAVED FIRST, because the tokenizer's vocabulary must be
+# trained on a MIX of prose and code - the same vocabulary in every
+# kernel, so the digit-atom property holds in every shard. The
+# tokenizer_sample() function in the driver draws from these.
+_ORIG = {}
+for _n in ("iter_fineweb", "iter_wikipedia", "iter_stories",
+           "iter_stacksmol", "iter_dataset", "collect_python"):
+    if _n in dir():
+        _ORIG[_n] = globals()[_n]
+
 _ITER_FOR_SOURCE = {
     "fineweb": ("fineweb",),
     "wikipedia": ("wikipedia",),
@@ -209,7 +220,42 @@ def main(*_a, **_k):
             raise SystemExit(f"ISOLATION BROKEN: mix.{_k}={_v} should be 0")
 
     OUT.mkdir(parents=True, exist_ok=True)
-    ok = build(mix, OUT, TARGET, smoke=False)
+
+    # THE TOKENIZER SAMPLE, FROM THE UNWRAPPED ITERATORS.
+    #
+    # WHY: the tokenizer's vocabulary must be trained on a MIX of prose and
+    # code, so every kernel's tokenizer is identical and the digit-atom
+    # property holds in every shard. But the per-source isolation blocks
+    # every iterator except this kernel's own source - and the python
+    # kernel's own source (stacksmol) is not in the sample list at all.
+    # So every per-source build failed with "not enough text for a
+    # tokenizer".
+    #
+    # We saved the originals BEFORE wrapping them, so this can draw from
+    # the full mix.
+    def _tokenizer_sample(cap=3000):
+        n = 0
+        for it, c in ((_ORIG["iter_fineweb"], 400),
+                      (_ORIG["iter_wikipedia"], 200),
+                      (_ORIG["iter_stories"], 400),
+                      (_ORIG["iter_stacksmol"], 600)):
+            try:
+                for t in it(c):
+                    yield t[:3000]
+                    n += 1
+                    if n >= cap:
+                        return
+            except Exception:
+                continue
+        # the local python crawl (a developer machine only)
+        try:
+            for d in _ORIG["collect_python"](6000)[:600]:
+                yield d[:3000]
+        except Exception:
+            pass
+
+    ok = build(mix, OUT, TARGET, smoke=False,
+               tokenizer_sample=_tokenizer_sample)
     print("BUILD_RC", ok, flush=True)
     _meta = OUT / "meta.json"
     print("META", _meta.read_text()[:6000] if _meta.exists() else "NO META",
