@@ -82,6 +82,27 @@ FOOTER = '''
 # ============================================================================
 # KERNEL DRIVER - build only the ONE source this account owns
 # ============================================================================
+#
+# THE CRITICAL FIX (2026-11-24): THE DRIVER MUST REPLACE main(), NOT FOLLOW
+# IT.
+#
+# The builder module ends with:
+#     if __name__ == "__main__":
+#         main()
+# and main() does:
+#     mix = Mix(seed=a.seed)          <- a FRESH, UNISOLATED mix
+#     ok = build(mix, Path(a.out), a.target, smoke=a.smoke)
+#     sys.exit(0 if ok else 1)        <- KILLS THE KERNEL
+#
+# So the ORIGINAL main() ran FIRST, built EVERY source with the full mix,
+# and then sys.exit() killed the kernel before this driver ever executed.
+# That is why the isolation looked perfect in the source and did nothing in
+# the run - the fineweb kernel produced instructions 167M, drills 98M,
+# python 40M, wikipedia 120M and stories 120M, exactly as before.
+#
+# THE FIX: redefine main() so the __main__ guard calls OUR version. The
+# driver's main() builds ONLY this account's source, with the isolated
+# mix, and does NOT sys.exit() before the dataset upload.
 
 def _only(name, fn):
     def wrapper(*a, **k):
@@ -91,9 +112,42 @@ def _only(name, fn):
     return wrapper
 
 
-for _n in ("fineweb", "wikipedia", "stories", "stacksmol"):
-    if "iter_" + _n in dir():
-        globals()["iter_" + _n] = _only(_n, globals()["iter_" + _n])
+# WRAP EVERY SOURCE ITERATOR so only SRC's can produce data.
+#
+# iter_dataset MUST be in this list. It was missing, and that is why every
+# kernel built the FULL instruction set (167M tokens) no matter what the
+# isolation said. The instructions phase calls iter_dataset() directly, so
+# an unwrapped iter_dataset is an unbounded hole in the isolation.
+#
+# The mapping is EXPLICIT, because the iterator names do not match the
+# source names: iter_dataset produces the INSTRUCTIONS source, and
+# iter_stacksmol produces part of the PYTHON source.
+_ITER_FOR_SOURCE = {
+    "fineweb": ("fineweb",),
+    "wikipedia": ("wikipedia",),
+    "stories": ("stories",),
+    "python": ("stacksmol",),
+    "instructions": ("dataset",),
+    "drills": (),
+}
+for _iter_name in ("iter_fineweb", "iter_wikipedia", "iter_stories",
+                   "iter_stacksmol", "iter_dataset"):
+    if _iter_name not in dir():
+        continue
+    _short = _iter_name[len("iter_"):]
+    # this iterator is allowed to run only for these sources
+    _allowed = {s for s, names in _ITER_FOR_SOURCE.items()
+                if _short in names}
+    _fn = globals()[_iter_name]
+
+    def _mk(fn, allowed):
+        def wrapper(*a, **k):
+            if SRC not in allowed:
+                return iter(())
+            return fn(*a, **k)
+        return wrapper
+
+    globals()[_iter_name] = _mk(_fn, _allowed)
 
 # The local Python crawl only works on a developer machine. On Kaggle,
 # sys.path is the Python stdlib (~6k docs, 3.9M tokens = 0.3% of the mix),
@@ -109,61 +163,91 @@ mix = Mix(seed=13)
 
 # This kernel owns ONE source. Zero out every other share so the builder
 # does not waste time building shards we do not need.
-_all = {{"fineweb": mix.fineweb, "python": mix.python,
+_all = {"fineweb": mix.fineweb, "python": mix.python,
         "wikipedia": mix.wikipedia, "stories": mix.stories,
-        "instructions": mix.instructions, "drills": mix.drills}}
+        "instructions": mix.instructions, "drills": mix.drills}
 for _k in list(_all):
     if _k != SRC:
         setattr(mix, _k, 0.0)
 if getattr(mix, SRC) <= 0:
     setattr(mix, SRC, 1.0)
 
-OUT.mkdir(parents=True, exist_ok=True)
-ok = build(mix, OUT, TARGET, smoke=False)
-print("BUILD_RC", ok, flush=True)
-_meta = OUT / "meta.json"
-print("META", _meta.read_text()[:6000] if _meta.exists() else "NO META", flush=True)
+# NOTE: the driver body lives INSIDE the main() override below. It must NOT
+# run at module level - the builder module's own `if __name__ ==
+# "__main__": main()` guard is what calls main(), and we REPLACE main() with
+# our isolated version.
+
 
 # ============================================================================
-# UPLOAD AS A DATASET - this is the whole point. The kernel output cannot be
-# downloaded (1.2 GB zip), but a dataset can be ATTACHED as an input.
+# REPLACE main() - so the `if __name__ == "__main__": main()` guard that
+# came with the builder module calls THIS driver instead of the builder's
+# original entry point.
 # ============================================================================
-if ok:
-    # only upload THIS source's shards, not the whole directory
+_orig_main = main
+
+
+def main(*_a, **_k):
+    """The driver's entry point: build ONLY this account's source."""
+    # the isolation (mix.<SRC> = its share, every other share = 0)
+    mix = Mix(seed=13)
+    _all = {"fineweb": mix.fineweb, "python": mix.python,
+            "wikipedia": mix.wikipedia, "stories": mix.stories,
+            "instructions": mix.instructions, "drills": mix.drills}
+    for _k in list(_all):
+        if _k != SRC:
+            setattr(mix, _k, 0.0)
+    if getattr(mix, SRC) <= 0:
+        setattr(mix, SRC, 1.0)
+
+    # PROVE THE ISOLATION IN THE LOG. Two bugs in this project hid behind
+    # a perfect-looking isolation block, so the kernel now says what its
+    # mix actually is, and refuses to run if a foreign source is non-zero.
+    _mix_state = {k: getattr(mix, k) for k in _all}
+    print(f"ISOLATION SRC={SRC} mix={_mix_state}", flush=True)
+    for _k, _v in _mix_state.items():
+        if _k != SRC and _v != 0.0:
+            raise SystemExit(f"ISOLATION BROKEN: mix.{_k}={_v} should be 0")
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    ok = build(mix, OUT, TARGET, smoke=False)
+    print("BUILD_RC", ok, flush=True)
+    _meta = OUT / "meta.json"
+    print("META", _meta.read_text()[:6000] if _meta.exists() else "NO META",
+          flush=True)
+
+    if not ok:
+        print("BUILD FAILED - no dataset uploaded", flush=True)
+        return
+
+    # ---- upload THIS source's shards as a dataset --------------------
     stage = Path("/kaggle/working/dataset")
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True, exist_ok=True)
-    _wanted = [f"shard_{{SRC}}_train_u16.bin", f"shard_{{SRC}}_eval_u16.bin"]
-    if SRC == "instructions":
-        _wanted = ["shard_instructions_train_u16.bin",
-                   "shard_instructions_eval_u16.bin"]
+    _wanted = [f"shard_{SRC}_train_u16.bin", f"shard_{SRC}_eval_u16.bin"]
     _n = 0
     for _f in _wanted:
         _p = OUT / _f
         if _p.exists():
             shutil.copyfile(_p, stage / _f)
-            print(f"  staged {{_f}} ({{_p.stat().st_size/1e6:.1f}} MB)", flush=True)
+            print(f"  staged {_f} ({_p.stat().st_size/1e6:.1f} MB)",
+                  flush=True)
             _n += 1
-    # the tokenizer must travel with the shards
     _tok = OUT / "tokenizer-32k-digit.json"
     if _tok.exists():
         shutil.copyfile(_tok, stage / "tokenizer-32k-digit.json")
         print("  staged tokenizer-32k-digit.json", flush=True)
     if _meta.exists():
         shutil.copyfile(_meta, stage / "meta.json")
-    print(f"staged {{_n}} shards", flush=True)
+    print(f"staged {_n} shards", flush=True)
 
-    # dataset metadata
-    (stage / "dataset-metadata.json").write_text(json.dumps({{
-        "title": f"corpus v3 {{SRC}}",
-        "id": f"{{DATASET_SLUG}}",
-        "licenses": [{{"name": "CC0-1.0"}}],
+    (stage / "dataset-metadata.json").write_text(json.dumps({
+        "title": f"corpus v3 {SRC}",
+        "id": f"{DATASET_SLUG}",
+        "licenses": [{"name": "CC0-1.0"}],
         "isPrivate": True,
-    }}, indent=2), encoding="utf-8")
+    }, indent=2), encoding="utf-8")
 
-    # the Kaggle API needs credentials; the kernel has them at
-    # /root/.kaggle/kaggle.json or via KAGGLE_API_TOKEN
     _tokfile = Path("/root/.kaggle/access_token")
     if _tokfile.exists():
         os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
@@ -173,8 +257,10 @@ if ok:
     print("DATASET_CREATE rc", r.returncode, flush=True)
     print((r.stdout or "")[-1500:], flush=True)
     print((r.stderr or "")[-1500:], flush=True)
-else:
-    print("BUILD FAILED - no dataset uploaded", flush=True)
+
+
+if __name__ == "__main__":
+    main()
 '''
 
 
@@ -200,6 +286,39 @@ def strip_module_docstring(src: str) -> str:
     return src
 
 
+def strip_main_guard(src: str) -> str:
+    """Remove the `if __name__ == "__main__": main()` guard.
+
+    WHY THIS IS ESSENTIAL (2026-11-24, the bug that hid behind everything)
+
+    The builder module ends with:
+        if __name__ == "__main__":
+            main()
+
+    When that module is INLINED into the kernel, the guard keeps its
+    original position - BEFORE our driver. Python executes top to bottom,
+    so the guard fires and calls the builder's original main(), which:
+        - creates a FRESH, UNISOLATED Mix(seed=a.seed)
+        - builds EVERY source
+        - calls sys.exit(), killing the kernel
+
+    Our driver (which defines the isolated main and uploads the dataset)
+    is defined LATER in the file, so it is never even reached.
+
+    That is why the isolation looked perfect in the source, passed every
+    static gate, and did nothing in the run.
+
+    So: strip the guard from the inlined builder. The kernel gets EXACTLY
+    ONE entry point - the driver's main() at the very end.
+    """
+    # the guard is a top-level `if __name__ == "__main__":` block
+    pat = re.compile(
+        r'\nif __name__ == ["\']__main__["\']:\s*\n(?:[ \t]+.*\n|\n)*',
+        re.MULTILINE)
+    out, n = pat.subn("\n", src)
+    return out
+
+
 def build_kernel_py(source: str, target: int, account: str) -> str:
     code_hints = strip_module_docstring(
         (DATA / "code_hints.py").read_text(encoding="utf-8"))
@@ -207,6 +326,9 @@ def build_kernel_py(source: str, target: int, account: str) -> str:
         (DATA / "instructions.py").read_text(encoding="utf-8"))
     builder = strip_module_docstring(
         (DATA / "build_v3.py").read_text(encoding="utf-8"))
+    # THE CRITICAL STEP: remove the builder's own __main__ guard, so the
+    # kernel has EXACTLY ONE entry point - our driver's main() at the end.
+    builder = strip_main_guard(builder)
     builder = builder.replace(
         "from instructions import format_pair, iter_dataset  # noqa: E402",
         "# format_pair / iter_dataset are inlined above")
@@ -233,7 +355,9 @@ def build_kernel_py(source: str, target: int, account: str) -> str:
             + instructions
             + "\n\n"
             + builder
-            + FOOTER.format(source=source, target=target, slug=slug))
+            + FOOTER.replace("__SOURCE__", source)
+                   .replace("__TARGET__", str(target))
+                   .replace("__SLUG__", slug))
 
 
 def main() -> None:

@@ -971,51 +971,79 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
         return dedups[name]
 
     # ---- 3. instructions (REAL dataset, never zero) --------------------
-    log("[3/6] instructions")
-    # The instruction share must be 15% of the FINAL mix, so the pair count
-    # has to scale with the target. We collect pairs until we have enough
-    # tokens for the target share (plus margin for short pairs).
     effective_target = 2_000_000 if smoke else target
     want_instr_tokens = int(effective_target * mix.instructions)
 
-    # STREAM THE PAIRS TO DISK, DO NOT HOLD THEM IN RAM.
+    # SKIP THE WHOLE PHASE when this kernel does not own the instructions
+    # source.
     #
-    # WHY: the first Kaggle build was KILLED (OOM) after collecting 100k+
-    # pairs into a Python list. Each pair is a formatted string of a few
-    # hundred bytes, and the list grew without bound. Writing them to a
-    # JSONL file as they are yielded makes the builder's memory use
-    # CONSTANT, and it also lets us count and report exactly what we got.
-    pairs_path = out_dir / "instruction_pairs.jsonl"
-    n_pairs = 0
-    src_counts: dict[str, int] = {}
-    approx_tokens = 0
-    code_sum = 0.0
-    # iter_dataset uses ALL THREE real sources with PER-SOURCE TOKEN BUDGETS
-    # (so a huge source cannot crowd out a small important one), an
-    # OpenHermes category filter (coding only), and a code-line filter.
-    # The old version returned after the first source that yielded, which
-    # produced a 50x shortfall (3.6M tokens for a 180M share).
-    with open(pairs_path, "w", encoding="utf-8") as pf:
-        for prompt, completion, tag in iter_dataset(
-                want_tokens=want_instr_tokens, tok=tok,
-                min_code_frac=mix.instruction_code_filter):
-            txt = format_pair(prompt, completion)
-            pf.write(json.dumps({"t": tag, "x": txt},
-                                ensure_ascii=False) + "\n")
-            n_pairs += 1
-            src_counts[tag] = src_counts.get(tag, 0) + 1
-            code_sum += code_line_fraction(completion)
-            approx_tokens += len(tok.encode(txt).ids) + 1
-            if n_pairs % 20_000 == 0:
-                log(f"    instructions: {n_pairs:,} "
-                    f"(~{approx_tokens:,} tok)")
-    if n_pairs == 0:
-        raise SystemExit("no instruction data available - refusing to build")
-    code_share = code_sum / n_pairs
-    log(f"  instruction pairs: {n_pairs:,}  sources: {src_counts}  "
-        f"~{approx_tokens:,} tok (target {want_instr_tokens:,})")
-    log(f"  instruction code share: {code_share:.1%} "
-        f"(min {mix.min_instruction_code_share:.0%})")
+    # WHY THIS GUARD IS MISSING WAS A REAL BUG: the phase ran
+    # unconditionally, so a kernel with mix.instructions = 0 called
+    # iter_dataset with want_tokens=0, got nothing, and then raised
+    # SystemExit("no instruction data available - refusing to build"). That
+    # is the WRONG outcome for a per-source build: the kernel should build
+    # its OWN source and leave the others alone.
+    #
+    # The original intent ("REAL dataset, never zero") was to stop a build
+    # that was supposed to include instructions from shipping without them.
+    # That intent is preserved: the guard below only skips when the mix
+    # SAYS this source is not wanted.
+    if mix.instructions <= 0.0:
+        log("[3/6] instructions SKIPPED (share is 0 - not this kernel's "
+            "source)")
+        code_share = 0.0
+        n_pairs = 0
+        src_counts = {}
+        pairs_path = out_dir / "instruction_pairs.jsonl"
+        pairs_path.write_text("", encoding="utf-8")
+    else:
+        log("[3/6] instructions")
+        # The instruction share must be 15% of the FINAL mix, so the pair
+        # count has to scale with the target. We collect pairs until we
+        # have enough tokens for the target share (plus margin for short
+        # pairs).
+
+        # STREAM THE PAIRS TO DISK, DO NOT HOLD THEM IN RAM.
+        #
+        # WHY: the first Kaggle build was KILLED (OOM) after collecting
+        # 100k+ pairs into a Python list. Each pair is a formatted string
+        # of a few hundred bytes, and the list grew without bound.
+        # Writing them to a JSONL file as they are yielded makes the
+        # builder's memory use CONSTANT, and it also lets us count and
+        # report exactly what we got.
+        pairs_path = out_dir / "instruction_pairs.jsonl"
+        n_pairs = 0
+        src_counts: dict[str, int] = {}
+        approx_tokens = 0
+        code_sum = 0.0
+        # iter_dataset uses ALL THREE real sources with PER-SOURCE TOKEN
+        # BUDGETS (so a huge source cannot crowd out a small important
+        # one), an OpenHermes category filter (coding only), and a
+        # code-line filter. The old version returned after the first source
+        # that yielded, which produced a 50x shortfall (3.6M tokens for a
+        # 180M share).
+        with open(pairs_path, "w", encoding="utf-8") as pf:
+            for prompt, completion, tag in iter_dataset(
+                    want_tokens=want_instr_tokens, tok=tok,
+                    min_code_frac=mix.instruction_code_filter):
+                txt = format_pair(prompt, completion)
+                pf.write(json.dumps({"t": tag, "x": txt},
+                                    ensure_ascii=False) + "\n")
+                n_pairs += 1
+                src_counts[tag] = src_counts.get(tag, 0) + 1
+                code_sum += code_line_fraction(completion)
+                approx_tokens += len(tok.encode(txt).ids) + 1
+                if n_pairs % 20_000 == 0:
+                    log(f"    instructions: {n_pairs:,} "
+                        f"(~{approx_tokens:,} tok)")
+        if n_pairs == 0:
+            raise SystemExit("no instruction data available - refusing to "
+                             "build")
+        code_share = code_sum / n_pairs
+        log(f"  instruction pairs: {n_pairs:,}  sources: {src_counts}  "
+            f"~{approx_tokens:,} tok (target {want_instr_tokens:,})")
+        log(f"  instruction code share: {code_share:.1%} "
+            f"(min {mix.min_instruction_code_share:.0%})")
 
     # ---- 4. per-source shards ------------------------------------------
     log("[4/6] per-source shards")
@@ -1280,13 +1308,32 @@ def main() -> None:
     sys.exit(0 if ok else 1)
 
 
-if __name__ == "__main__":
-    main()
 
 
 # ============================================================================
 # KERNEL DRIVER - build only the ONE source this account owns
 # ============================================================================
+#
+# THE CRITICAL FIX (2026-11-24): THE DRIVER MUST REPLACE main(), NOT FOLLOW
+# IT.
+#
+# The builder module ends with:
+#     if __name__ == "__main__":
+#         main()
+# and main() does:
+#     mix = Mix(seed=a.seed)          <- a FRESH, UNISOLATED mix
+#     ok = build(mix, Path(a.out), a.target, smoke=a.smoke)
+#     sys.exit(0 if ok else 1)        <- KILLS THE KERNEL
+#
+# So the ORIGINAL main() ran FIRST, built EVERY source with the full mix,
+# and then sys.exit() killed the kernel before this driver ever executed.
+# That is why the isolation looked perfect in the source and did nothing in
+# the run - the fineweb kernel produced instructions 167M, drills 98M,
+# python 40M, wikipedia 120M and stories 120M, exactly as before.
+#
+# THE FIX: redefine main() so the __main__ guard calls OUR version. The
+# driver's main() builds ONLY this account's source, with the isolated
+# mix, and does NOT sys.exit() before the dataset upload.
 
 def _only(name, fn):
     def wrapper(*a, **k):
@@ -1296,9 +1343,42 @@ def _only(name, fn):
     return wrapper
 
 
-for _n in ("fineweb", "wikipedia", "stories", "stacksmol"):
-    if "iter_" + _n in dir():
-        globals()["iter_" + _n] = _only(_n, globals()["iter_" + _n])
+# WRAP EVERY SOURCE ITERATOR so only SRC's can produce data.
+#
+# iter_dataset MUST be in this list. It was missing, and that is why every
+# kernel built the FULL instruction set (167M tokens) no matter what the
+# isolation said. The instructions phase calls iter_dataset() directly, so
+# an unwrapped iter_dataset is an unbounded hole in the isolation.
+#
+# The mapping is EXPLICIT, because the iterator names do not match the
+# source names: iter_dataset produces the INSTRUCTIONS source, and
+# iter_stacksmol produces part of the PYTHON source.
+_ITER_FOR_SOURCE = {
+    "fineweb": ("fineweb",),
+    "wikipedia": ("wikipedia",),
+    "stories": ("stories",),
+    "python": ("stacksmol",),
+    "instructions": ("dataset",),
+    "drills": (),
+}
+for _iter_name in ("iter_fineweb", "iter_wikipedia", "iter_stories",
+                   "iter_stacksmol", "iter_dataset"):
+    if _iter_name not in dir():
+        continue
+    _short = _iter_name[len("iter_"):]
+    # this iterator is allowed to run only for these sources
+    _allowed = {s for s, names in _ITER_FOR_SOURCE.items()
+                if _short in names}
+    _fn = globals()[_iter_name]
+
+    def _mk(fn, allowed):
+        def wrapper(*a, **k):
+            if SRC not in allowed:
+                return iter(())
+            return fn(*a, **k)
+        return wrapper
+
+    globals()[_iter_name] = _mk(_fn, _allowed)
 
 # The local Python crawl only works on a developer machine. On Kaggle,
 # sys.path is the Python stdlib (~6k docs, 3.9M tokens = 0.3% of the mix),
@@ -1323,34 +1403,67 @@ for _k in list(_all):
 if getattr(mix, SRC) <= 0:
     setattr(mix, SRC, 1.0)
 
-OUT.mkdir(parents=True, exist_ok=True)
-ok = build(mix, OUT, TARGET, smoke=False)
-print("BUILD_RC", ok, flush=True)
-_meta = OUT / "meta.json"
-print("META", _meta.read_text()[:6000] if _meta.exists() else "NO META", flush=True)
+# NOTE: the driver body lives INSIDE the main() override below. It must NOT
+# run at module level - the builder module's own `if __name__ ==
+# "__main__": main()` guard is what calls main(), and we REPLACE main() with
+# our isolated version.
+
 
 # ============================================================================
-# UPLOAD AS A DATASET - this is the whole point. The kernel output cannot be
-# downloaded (1.2 GB zip), but a dataset can be ATTACHED as an input.
+# REPLACE main() - so the `if __name__ == "__main__": main()` guard that
+# came with the builder module calls THIS driver instead of the builder's
+# original entry point.
 # ============================================================================
-if ok:
-    # only upload THIS source's shards, not the whole directory
+_orig_main = main
+
+
+def main(*_a, **_k):
+    """The driver's entry point: build ONLY this account's source."""
+    # the isolation (mix.<SRC> = its share, every other share = 0)
+    mix = Mix(seed=13)
+    _all = {"fineweb": mix.fineweb, "python": mix.python,
+            "wikipedia": mix.wikipedia, "stories": mix.stories,
+            "instructions": mix.instructions, "drills": mix.drills}
+    for _k in list(_all):
+        if _k != SRC:
+            setattr(mix, _k, 0.0)
+    if getattr(mix, SRC) <= 0:
+        setattr(mix, SRC, 1.0)
+
+    # PROVE THE ISOLATION IN THE LOG. Two bugs in this project hid behind
+    # a perfect-looking isolation block, so the kernel now says what its
+    # mix actually is, and refuses to run if a foreign source is non-zero.
+    _mix_state = {k: getattr(mix, k) for k in _all}
+    print(f"ISOLATION SRC={SRC} mix={_mix_state}", flush=True)
+    for _k, _v in _mix_state.items():
+        if _k != SRC and _v != 0.0:
+            raise SystemExit(f"ISOLATION BROKEN: mix.{_k}={_v} should be 0")
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    ok = build(mix, OUT, TARGET, smoke=False)
+    print("BUILD_RC", ok, flush=True)
+    _meta = OUT / "meta.json"
+    print("META", _meta.read_text()[:6000] if _meta.exists() else "NO META",
+          flush=True)
+
+    if not ok:
+        print("BUILD FAILED - no dataset uploaded", flush=True)
+        return
+
+    # ---- upload THIS source's shards as a dataset --------------------
     stage = Path("/kaggle/working/dataset")
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True, exist_ok=True)
     _wanted = [f"shard_{SRC}_train_u16.bin", f"shard_{SRC}_eval_u16.bin"]
-    if SRC == "instructions":
-        _wanted = ["shard_instructions_train_u16.bin",
-                   "shard_instructions_eval_u16.bin"]
     _n = 0
     for _f in _wanted:
         _p = OUT / _f
         if _p.exists():
             shutil.copyfile(_p, stage / _f)
-            print(f"  staged {_f} ({_p.stat().st_size/1e6:.1f} MB)", flush=True)
+            print(f"  staged {_f} ({_p.stat().st_size/1e6:.1f} MB)",
+                  flush=True)
             _n += 1
-    # the tokenizer must travel with the shards
     _tok = OUT / "tokenizer-32k-digit.json"
     if _tok.exists():
         shutil.copyfile(_tok, stage / "tokenizer-32k-digit.json")
@@ -1359,7 +1472,6 @@ if ok:
         shutil.copyfile(_meta, stage / "meta.json")
     print(f"staged {_n} shards", flush=True)
 
-    # dataset metadata
     (stage / "dataset-metadata.json").write_text(json.dumps({
         "title": f"corpus v3 {SRC}",
         "id": f"{DATASET_SLUG}",
@@ -1367,8 +1479,6 @@ if ok:
         "isPrivate": True,
     }, indent=2), encoding="utf-8")
 
-    # the Kaggle API needs credentials; the kernel has them at
-    # /root/.kaggle/kaggle.json or via KAGGLE_API_TOKEN
     _tokfile = Path("/root/.kaggle/access_token")
     if _tokfile.exists():
         os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
@@ -1378,5 +1488,7 @@ if ok:
     print("DATASET_CREATE rc", r.returncode, flush=True)
     print((r.stdout or "")[-1500:], flush=True)
     print((r.stderr or "")[-1500:], flush=True)
-else:
-    print("BUILD FAILED - no dataset uploaded", flush=True)
+
+
+if __name__ == "__main__":
+    main()

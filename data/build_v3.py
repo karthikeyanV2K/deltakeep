@@ -666,51 +666,79 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False) -> bool:
         return dedups[name]
 
     # ---- 3. instructions (REAL dataset, never zero) --------------------
-    log("[3/6] instructions")
-    # The instruction share must be 15% of the FINAL mix, so the pair count
-    # has to scale with the target. We collect pairs until we have enough
-    # tokens for the target share (plus margin for short pairs).
     effective_target = 2_000_000 if smoke else target
     want_instr_tokens = int(effective_target * mix.instructions)
 
-    # STREAM THE PAIRS TO DISK, DO NOT HOLD THEM IN RAM.
+    # SKIP THE WHOLE PHASE when this kernel does not own the instructions
+    # source.
     #
-    # WHY: the first Kaggle build was KILLED (OOM) after collecting 100k+
-    # pairs into a Python list. Each pair is a formatted string of a few
-    # hundred bytes, and the list grew without bound. Writing them to a
-    # JSONL file as they are yielded makes the builder's memory use
-    # CONSTANT, and it also lets us count and report exactly what we got.
-    pairs_path = out_dir / "instruction_pairs.jsonl"
-    n_pairs = 0
-    src_counts: dict[str, int] = {}
-    approx_tokens = 0
-    code_sum = 0.0
-    # iter_dataset uses ALL THREE real sources with PER-SOURCE TOKEN BUDGETS
-    # (so a huge source cannot crowd out a small important one), an
-    # OpenHermes category filter (coding only), and a code-line filter.
-    # The old version returned after the first source that yielded, which
-    # produced a 50x shortfall (3.6M tokens for a 180M share).
-    with open(pairs_path, "w", encoding="utf-8") as pf:
-        for prompt, completion, tag in iter_dataset(
-                want_tokens=want_instr_tokens, tok=tok,
-                min_code_frac=mix.instruction_code_filter):
-            txt = format_pair(prompt, completion)
-            pf.write(json.dumps({"t": tag, "x": txt},
-                                ensure_ascii=False) + "\n")
-            n_pairs += 1
-            src_counts[tag] = src_counts.get(tag, 0) + 1
-            code_sum += code_line_fraction(completion)
-            approx_tokens += len(tok.encode(txt).ids) + 1
-            if n_pairs % 20_000 == 0:
-                log(f"    instructions: {n_pairs:,} "
-                    f"(~{approx_tokens:,} tok)")
-    if n_pairs == 0:
-        raise SystemExit("no instruction data available - refusing to build")
-    code_share = code_sum / n_pairs
-    log(f"  instruction pairs: {n_pairs:,}  sources: {src_counts}  "
-        f"~{approx_tokens:,} tok (target {want_instr_tokens:,})")
-    log(f"  instruction code share: {code_share:.1%} "
-        f"(min {mix.min_instruction_code_share:.0%})")
+    # WHY THIS GUARD IS MISSING WAS A REAL BUG: the phase ran
+    # unconditionally, so a kernel with mix.instructions = 0 called
+    # iter_dataset with want_tokens=0, got nothing, and then raised
+    # SystemExit("no instruction data available - refusing to build"). That
+    # is the WRONG outcome for a per-source build: the kernel should build
+    # its OWN source and leave the others alone.
+    #
+    # The original intent ("REAL dataset, never zero") was to stop a build
+    # that was supposed to include instructions from shipping without them.
+    # That intent is preserved: the guard below only skips when the mix
+    # SAYS this source is not wanted.
+    if mix.instructions <= 0.0:
+        log("[3/6] instructions SKIPPED (share is 0 - not this kernel's "
+            "source)")
+        code_share = 0.0
+        n_pairs = 0
+        src_counts = {}
+        pairs_path = out_dir / "instruction_pairs.jsonl"
+        pairs_path.write_text("", encoding="utf-8")
+    else:
+        log("[3/6] instructions")
+        # The instruction share must be 15% of the FINAL mix, so the pair
+        # count has to scale with the target. We collect pairs until we
+        # have enough tokens for the target share (plus margin for short
+        # pairs).
+
+        # STREAM THE PAIRS TO DISK, DO NOT HOLD THEM IN RAM.
+        #
+        # WHY: the first Kaggle build was KILLED (OOM) after collecting
+        # 100k+ pairs into a Python list. Each pair is a formatted string
+        # of a few hundred bytes, and the list grew without bound.
+        # Writing them to a JSONL file as they are yielded makes the
+        # builder's memory use CONSTANT, and it also lets us count and
+        # report exactly what we got.
+        pairs_path = out_dir / "instruction_pairs.jsonl"
+        n_pairs = 0
+        src_counts: dict[str, int] = {}
+        approx_tokens = 0
+        code_sum = 0.0
+        # iter_dataset uses ALL THREE real sources with PER-SOURCE TOKEN
+        # BUDGETS (so a huge source cannot crowd out a small important
+        # one), an OpenHermes category filter (coding only), and a
+        # code-line filter. The old version returned after the first source
+        # that yielded, which produced a 50x shortfall (3.6M tokens for a
+        # 180M share).
+        with open(pairs_path, "w", encoding="utf-8") as pf:
+            for prompt, completion, tag in iter_dataset(
+                    want_tokens=want_instr_tokens, tok=tok,
+                    min_code_frac=mix.instruction_code_filter):
+                txt = format_pair(prompt, completion)
+                pf.write(json.dumps({"t": tag, "x": txt},
+                                    ensure_ascii=False) + "\n")
+                n_pairs += 1
+                src_counts[tag] = src_counts.get(tag, 0) + 1
+                code_sum += code_line_fraction(completion)
+                approx_tokens += len(tok.encode(txt).ids) + 1
+                if n_pairs % 20_000 == 0:
+                    log(f"    instructions: {n_pairs:,} "
+                        f"(~{approx_tokens:,} tok)")
+        if n_pairs == 0:
+            raise SystemExit("no instruction data available - refusing to "
+                             "build")
+        code_share = code_sum / n_pairs
+        log(f"  instruction pairs: {n_pairs:,}  sources: {src_counts}  "
+            f"~{approx_tokens:,} tok (target {want_instr_tokens:,})")
+        log(f"  instruction code share: {code_share:.1%} "
+            f"(min {mix.min_instruction_code_share:.0%})")
 
     # ---- 4. per-source shards ------------------------------------------
     log("[4/6] per-source shards")

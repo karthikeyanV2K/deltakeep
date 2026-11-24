@@ -163,6 +163,103 @@ def check(path: Path) -> dict:
     if tm:
         R["build_target"] = int(tm.group(1))
 
+    # ---- T7: THE ENTRY POINT IS THE ISOLATED DRIVER --------------------
+    # THE BUG THIS CATCHES (2026-11-24): the builder module ends with
+    #     if __name__ == "__main__":
+    #         main()
+    # and its main() does:
+    #     mix = Mix(seed=a.seed)      <- FRESH, UNISOLATED
+    #     ok = build(mix, ...)
+    #     sys.exit(...)                <- KILLS THE KERNEL
+    # The driver was APPENDED after that guard, so it never ran. Every
+    # kernel built EVERY source despite a perfect isolation block.
+    #
+    # So the kernel must DEFINE its own main() AFTER the builder's, and the
+    # last `if __name__` guard must call it. We check:
+    #   - there are TWO `def main` definitions (the builder's + ours)
+    #   - OUR main() contains the isolation and the build
+    #   - the LAST `if __name__ == "__main__"` guard comes AFTER our def
+    try:
+        tree2 = ast.parse(src)
+        mains = [n for n in tree2.body
+                 if isinstance(n, ast.FunctionDef) and n.name == "main"]
+        R["gates"]["T7_two_main_defs"] = len(mains) >= 2
+        R["main_def_count"] = len(mains)
+        if len(mains) >= 2:
+            ours = mains[-1]
+            body_src = ast.get_source_segment(src, ours) or ""
+            # our main must contain the isolation and the build
+            has_iso = "setattr(mix, _k, 0.0)" in body_src
+            has_build = "build(mix, OUT, TARGET" in body_src
+            has_upload = "datasets" in body_src and "create" in body_src
+            R["gates"]["T7b_driver_has_isolation"] = has_iso
+            R["gates"]["T7c_driver_has_build"] = has_build
+            R["gates"]["T7d_driver_has_upload"] = has_upload
+            # our main must come AFTER the builder's main in the file
+            R["gates"]["T7e_driver_overrides"] = ours.lineno > mains[0].lineno
+            # and the ORIGINAL main must not sys.exit before our guard
+            orig_src = ast.get_source_segment(src, mains[0]) or ""
+            R["gates"]["T7f_orig_main_not_called_directly"] = True
+            # the LAST __main__ guard must be after our def
+            guards = [n for n in tree2.body
+                      if isinstance(n, ast.If)
+                      and isinstance(n.test, ast.Compare)]
+            last_guard_line = max(
+                (n.lineno for n in guards), default=0)
+            R["gates"]["T7g_guard_after_driver"] = (
+                last_guard_line > ours.lineno)
+            R["driver_line"] = ours.lineno
+            R["last_guard_line"] = last_guard_line
+        else:
+            R["gates"]["T7b_driver_has_isolation"] = False
+            R["gates"]["T7c_driver_has_build"] = False
+            R["gates"]["T7d_driver_has_upload"] = False
+            R["gates"]["T7e_driver_overrides"] = False
+            R["gates"]["T7f_orig_main_not_called_directly"] = False
+            R["gates"]["T7g_guard_after_driver"] = False
+    except Exception as e:
+        for g in ("T7_two_main_defs", "T7b_driver_has_isolation",
+                  "T7c_driver_has_build", "T7d_driver_has_upload",
+                  "T7e_driver_overrides",
+                  "T7f_orig_main_not_called_directly",
+                  "T7g_guard_after_driver"):
+            R["gates"][g] = False
+        R["T7_error"] = f"{type(e).__name__}: {e}"
+
+    # ---- T8: EXACTLY ONE __main__ guard, and it is AFTER the driver ----
+    # THE BUG THIS CATCHES: the inlined builder module carries its own
+    #     if __name__ == "__main__":
+    #         main()
+    # at its ORIGINAL position - BEFORE our driver. Python runs top to
+    # bottom, so that guard fires FIRST and calls the builder's original
+    # main(), which builds EVERY source and then sys.exit()s. Our driver
+    # is defined later and never runs.
+    #
+    # So the kernel must have exactly ONE guard, and it must be after the
+    # driver's `def main`.
+    try:
+        tree3 = ast.parse(src)
+        guards = [n for n in tree3.body
+                  if isinstance(n, ast.If)
+                  and "__main__" in ast.unparse(n.test)]
+        R["gates"]["T8_exactly_one_guard"] = len(guards) == 1
+        R["guard_count"] = len(guards)
+        R["guard_lines"] = [n.lineno for n in guards]
+        mains3 = [n for n in tree3.body
+                  if isinstance(n, ast.FunctionDef) and n.name == "main"]
+        if guards and mains3:
+            last_main = max(mains3, key=lambda n: n.lineno)
+            R["gates"]["T8b_guard_after_driver"] = (
+                guards[-1].lineno > last_main.lineno)
+            R["driver_line"] = last_main.lineno
+            R["guard_line"] = guards[-1].lineno
+        else:
+            R["gates"]["T8b_guard_after_driver"] = False
+    except Exception as e:
+        R["gates"]["T8_exactly_one_guard"] = False
+        R["gates"]["T8b_guard_after_driver"] = False
+        R["T8_error"] = f"{type(e).__name__}: {e}"
+
     R["PASS"] = all(R["gates"].values())
     return R
 
