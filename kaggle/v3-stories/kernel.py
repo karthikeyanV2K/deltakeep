@@ -581,26 +581,53 @@ def collect_python(max_files: int = 6000) -> list[str]:
 
 
 def iter_stacksmol(max_docs: int | None = None):
+    """The python source iterator.
+
+    THE OLD LIST WAS DEAD (measured 2026-11-25):
+        bigcode/stack-smol-python  -> "doesn't exist on the Hub"
+        codeparrot/github-code    -> "Dataset scripts are no longer
+                                       supported" (HF disabled script
+                                       datasets - they were a security risk)
+
+    So the python source built 0 tokens and the whole python share was
+    missing from the corpus.
+
+    THE WORKING REPLACEMENTS (probed with scripts/find_python_dataset.py):
+        codeparrot/codeparrot-clean-valid   real source files, a
+                                             'content' field
+        iamtarun/python_code_instructions_18k_alpaca   instruction+code
+        jtatman/python-code-dataset-500k    instruction+code
+
+    The first is tried first because it is REAL CODE (a repository's
+    source), not instructions about code - and the python source is
+    supposed to be code.
+    """
     try:
         from datasets import load_dataset
     except Exception as e:
         log(f"  stacksmol: datasets unavailable ({e}) - skipping")
         return
-    for name in ("bigcode/stack-smol-python", "codeparrot/github-code"):
+    for name in ("codeparrot/codeparrot-clean-valid",
+                 "jtatman/python-code-dataset-500k",
+                 "iamtarun/python_code_instructions_18k_alpaca"):
         try:
             ds = load_dataset(name, split="train", streaming=True)
             n = 0
             for ex in ds:
-                t = ex.get("content") or ex.get("code") or ""
+                t = (ex.get("content") or ex.get("output")
+                     or ex.get("solution") or ex.get("code") or "")
                 if t and len(t) > 200:
                     yield t
                     n += 1
                     if max_docs and n >= max_docs:
                         return
-            return
+            log(f"  stacksmol: {name} yielded {n} docs")
+            if n > 0:
+                return
         except Exception as e:
             log(f"  stacksmol: {name} unavailable ({e})")
             continue
+    log("  stacksmol: NO python dataset worked")
 
 
 # ------------------------------------------------------------- drills ------
@@ -1584,9 +1611,14 @@ def main(*_a, **_k):
         shutil.copyfile(_meta, stage / "meta.json")
     print(f"staged {_n} shards", flush=True)
 
+    # THE DATASET SLUG MUST DIFFER FROM THE KERNEL'S SLUG.
+    # A dataset cannot share a notebook's slug: Kaggle refuses with
+    # "The requested title ... is already in use by a notebook".
+    # So the dataset is "<kernel-slug>-data", which is what the training
+    # kernels attach.
     (stage / "dataset-metadata.json").write_text(json.dumps({
-        "title": f"corpus v3 {SRC}",
-        "id": f"{DATASET_SLUG}",
+        "title": f"corpus v3 {SRC} data",
+        "id": f"{DATASET_SLUG}-data",
         "licenses": [{"name": "CC0-1.0"}],
         "isPrivate": True,
     }, indent=2), encoding="utf-8")

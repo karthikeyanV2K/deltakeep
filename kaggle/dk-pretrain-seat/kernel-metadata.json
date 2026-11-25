@@ -12,12 +12,12 @@
   "competition_sources": [],
   "model_sources": [],
   "dataset_sources": [
-    "karthikeyanv2k/corpus-v3-fineweb",
-    "family-acc1/corpus-v3-python",
-    "family-acc3/corpus-v3-wikipedia",
-    "family-acc4/corpus-v3-stories",
-    "karthikeyanv2k/corpus-v3-drills",
-    "karthikeyanv2k/corpus-v3-instructions"
+    "karthikeyanv2k/corpus-v3-fineweb-data",
+    "family-acc1/corpus-v3-python-data",
+    "family-acc3/corpus-v3-wikipedia-data",
+    "family-acc4/corpus-v3-stories-data",
+    "karthikeyanv2k/corpus-v3-drills-data",
+    "karthikeyanv2k/corpus-v3-instructions-data"
   ],
   "kernel_sources": []
 }

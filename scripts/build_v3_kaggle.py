@@ -309,9 +309,14 @@ def main(*_a, **_k):
         shutil.copyfile(_meta, stage / "meta.json")
     print(f"staged {_n} shards", flush=True)
 
+    # THE DATASET SLUG MUST DIFFER FROM THE KERNEL'S SLUG.
+    # A dataset cannot share a notebook's slug: Kaggle refuses with
+    # "The requested title ... is already in use by a notebook".
+    # So the dataset is "<kernel-slug>-data", which is what the training
+    # kernels attach.
     (stage / "dataset-metadata.json").write_text(json.dumps({
-        "title": f"corpus v3 {SRC}",
-        "id": f"{DATASET_SLUG}",
+        "title": f"corpus v3 {SRC} data",
+        "id": f"{DATASET_SLUG}-data",
         "licenses": [{"name": "CC0-1.0"}],
         "isPrivate": True,
     }, indent=2), encoding="utf-8")

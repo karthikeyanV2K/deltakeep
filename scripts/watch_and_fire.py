@@ -46,12 +46,12 @@ LOG = ROOT / "runs" / "watcher.log"
 LOG.parent.mkdir(parents=True, exist_ok=True)
 
 CORPUS_DATASETS = {
-    "fineweb": ("main", "karthikeyanv2k/corpus-v3-fineweb"),
-    "python": ("acc1", "family-acc1/corpus-v3-python"),
-    "wikipedia": ("acc3", "family-acc3/corpus-v3-wikipedia"),
-    "stories": ("acc4", "family-acc4/corpus-v3-stories"),
-    "drills": ("main", "karthikeyanv2k/corpus-v3-drills"),
-    "instructions": ("main", "karthikeyanv2k/corpus-v3-instructions"),
+    "fineweb": ("main", "karthikeyanv2k/corpus-v3-fineweb-data"),
+    "python": ("acc1", "family-acc1/corpus-v3-python-data"),
+    "wikipedia": ("acc3", "family-acc3/corpus-v3-wikipedia-data"),
+    "stories": ("acc4", "family-acc4/corpus-v3-stories-data"),
+    "drills": ("main", "karthikeyanv2k/corpus-v3-drills-data"),
+    "instructions": ("main", "karthikeyanv2k/corpus-v3-instructions-data"),
 }
 
 # the training arms: (alias, arm_name, needs_what)

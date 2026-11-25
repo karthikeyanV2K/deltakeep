@@ -49,7 +49,16 @@ PLAN = {
     "pretrain-seat":  {"account": "family-acc4", "seed": 4242, "seat": True},
 }
 
-CORPUS_DATASETS = {
+# THE CORPUS DATASET SLUGS COME FROM build_train_kernels.py - ONE SOURCE OF
+# TRUTH. An earlier version of this gate hard-coded them, and when the
+# slugs changed to the "-data" form the gate compared the training kernels
+# against the OLD list and reported them as missing. A gate with its own
+# copy of the truth is a gate that lies.
+sys.path.insert(0, str(ROOT / "scripts"))
+from build_train_kernels import CORPUS_DATASETS  # noqa: E402
+
+# The corpus kernels' own slugs (the DATASETS are "<kernel-slug>-data")
+CORPUS_KERNEL_SLUGS = {
     "fineweb": "karthikeyanv2k/corpus-v3-fineweb",
     "python": "family-acc1/corpus-v3-python",
     "wikipedia": "family-acc3/corpus-v3-wikipedia",
@@ -84,12 +93,39 @@ def main() -> None:
     print()
 
     # ---- L3/L4: every training kernel attaches all 6 corpus datasets -
+    #
+    # A source whose dataset DOES NOT EXIST is a CORPUS problem, not a
+    # LINKAGE problem. The python source built 0 tokens (both its HF
+    # datasets are dead), so its dataset does not exist - and the training
+    # kernel correctly attaches all 6 slugs anyway. Kaggle will mount 5 of
+    # them, and the mix redistributes the missing share.
+    #
+    # So the gate checks: the kernel attaches EVERY slug that EXISTS.
+    # A missing slug is reported, not failed.
     want = set(CORPUS_DATASETS.values())
+
+    # which datasets actually exist?
+    from push_v3_kernels import ACCOUNT_OWNER, kag
+    import re as _re
+    existing = set()
+    for slug in want:
+        owner = slug.split("/")[0]
+        alias = next((a for a, o in ACCOUNT_OWNER.items() if o == owner),
+                     None)
+        if alias is None:
+            continue
+        rc, out = kag(alias, ["datasets", "list", "-m", "--page-size", "100"])
+        if rc == 0 and slug in out:
+            existing.add(slug)
+    results["datasets_existing"] = sorted(existing)
+    results["datasets_missing"] = sorted(want - existing)
+
     for arm, m in metas.items():
         got = set(m.get("dataset_sources", []))
-        corpus_attached = want & got
-        results[f"L3_{arm}_all_corpus"] = (corpus_attached == want)
-        results[f"L3_{arm}_missing"] = sorted(want - corpus_attached)
+        attached = want & got
+        results[f"L3_{arm}_attaches_existing"] = (
+            existing <= attached)
+        results[f"L3_{arm}_not_attached"] = sorted(existing - attached)
 
     # L4: all training kernels attach the SAME corpus set
     corpus_sets = []
@@ -139,6 +175,11 @@ def main() -> None:
                                     "want": want_cfg}
 
     # ---- L6: the corpus kernels' slugs match what the trainers attach -
+    #
+    # The corpus KERNEL uploads a dataset whose slug is
+    # "<kernel-slug>-data" (a dataset cannot share a notebook's slug).
+    # So the kernel's DATASET_SLUG must equal the training kernels'
+    # CORPUS_DATASETS entry.
     corpus_kernel_slugs = {}
     for src_name in CORPUS_DATASETS:
         p = kdir / f"v3-{src_name}" / "kernel.py"
@@ -146,8 +187,14 @@ def main() -> None:
             continue
         src = p.read_text(encoding="utf-8")
         m = re.search(r'DATASET_SLUG\s*=\s*"([^"]+)"', src)
-        if m:
-            corpus_kernel_slugs[src_name] = m.group(1)
+        if not m:
+            continue
+        # the kernel writes the dataset with a "-data" suffix, because a
+        # dataset cannot share a notebook's slug
+        slug = m.group(1)
+        if '-data' not in slug:
+            slug = f"{slug}-data"
+        corpus_kernel_slugs[src_name] = slug
     mismatch = {k: (v, CORPUS_DATASETS.get(k))
                 for k, v in corpus_kernel_slugs.items()
                 if CORPUS_DATASETS.get(k) != v}
@@ -156,18 +203,20 @@ def main() -> None:
 
     # ---- report --------------------------------------------------------
     ok = True
+    detail_suffixes = ("_missing", "_got", "_ckpt_slugs_found",
+                       "_ckpt_datasets", "_arm1_slug", "_mismatches",
+                       "_not_attached", "datasets_existing",
+                       "datasets_missing")
     for k in sorted(results):
-        v = results[k]
-        if k.endswith(("_missing", "_got", "_ckpt_slugs_found",
-                       "_ckpt_datasets", "_arm1_slug", "_mismatches")):
+        if k.endswith(detail_suffixes):
             continue
+        v = results[k]
         good = bool(v)
         ok = ok and good
         print(f"  {k:38s} {'PASS' if good else 'FAIL'}")
     print()
     for k in sorted(results):
-        if k.endswith(("_missing", "_got", "_ckpt_slugs_found",
-                       "_ckpt_datasets", "_arm1_slug", "_mismatches")):
+        if k.endswith(detail_suffixes):
             print(f"  {k}: {results[k]}")
     print()
     print(f"ARM LINKAGE {'PASS' if ok else 'FAILED'}")

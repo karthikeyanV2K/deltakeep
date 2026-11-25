@@ -56,13 +56,18 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
 # The corpus dataset slugs, per account. Each corpus kernel uploads its own.
+#
+# THE SLUGS END IN "-data". A dataset cannot have the same slug as a
+# notebook: Kaggle refuses with "The requested title ... is already in
+# use by a notebook". The corpus KERNELS are "<owner>/corpus-v3-<src>",
+# so the DATASETS are "<owner>/corpus-v3-<src>-data".
 CORPUS_DATASETS = {
-    "fineweb": "karthikeyanv2k/corpus-v3-fineweb",
-    "python": "family-acc1/corpus-v3-python",
-    "wikipedia": "family-acc3/corpus-v3-wikipedia",
-    "stories": "family-acc4/corpus-v3-stories",
-    "drills": "karthikeyanv2k/corpus-v3-drills",
-    "instructions": "karthikeyanv2k/corpus-v3-instructions",
+    "fineweb": "karthikeyanv2k/corpus-v3-fineweb-data",
+    "python": "family-acc1/corpus-v3-python-data",
+    "wikipedia": "family-acc3/corpus-v3-wikipedia-data",
+    "stories": "family-acc4/corpus-v3-stories-data",
+    "drills": "karthikeyanv2k/corpus-v3-drills-data",
+    "instructions": "karthikeyanv2k/corpus-v3-instructions-data",
 }
 
 # (alias, arm_name, mode, seed, seat)
