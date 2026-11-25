@@ -683,7 +683,7 @@ torch.manual_seed(SEED)
 corpus_dir = find_corpus_dir()
 tok_path = corpus_dir / "tokenizer-32k-digit.json"
 if not tok_path.exists():
-    raise SystemExit(f"tokenizer not found: {{tok_path}}")
+    raise SystemExit(f"tokenizer not found: {tok_path}")
 
 from tokenizers import Tokenizer
 tok = Tokenizer.from_file(str(tok_path))
@@ -695,16 +695,16 @@ for t in tok.get_vocab():
     if sum(1 for c in plain if c.isdigit()) >= 2:
         offenders.append(t)
 if offenders:
-    raise SystemExit(f"G0d FAILED: {{len(offenders)}} tokens have 2+ digits")
-log(f"  G0d digit-atom: PASS (0 offenders, vocab {{tok.get_vocab_size()}})")
+    raise SystemExit(f"G0d FAILED: {len(offenders)} tokens have 2+ digits")
+log(f"  G0d digit-atom: PASS (0 offenders, vocab {tok.get_vocab_size()})")
 
 plan = make_plan(corpus_dir, TOKENS)
 total_budget = sum(v["tokens_budget"] for v in plan.values())
 steps = STEPS or (total_budget // TOK_PER_STEP)
-log(f"[pretrain] budget {{TOKENS:,}} -> placed {{total_budget:,}} -> {{steps:,}} steps")
+log(f"[pretrain] budget {TOKENS:,} -> placed {total_budget:,} -> {steps:,} steps")
 for k, v in sorted(plan.items(), key=lambda kv: -kv[1]["tokens_budget"]):
-    log(f"    {{k:16s}} {{v['tokens_budget']:>12,}} "
-        f"({{v['tokens_budget']/total_budget:.1%}})")
+    log(f"    {k:16s} {v['tokens_budget']:>12,} "
+        f"({v['tokens_budget']/total_budget:.1%})")
 
 model = DeltaKeepHybrid(seat=SEAT).to(DEVICE)
 if SEAT:
@@ -722,25 +722,25 @@ if SEAT:
         model.seat.seat_scale.fill_(1.0)
     d = (a - b).abs().max().item()
     if d != 0.0:
-        raise SystemExit(f"G0e FAILED: seat kill switch diff {{d}}")
+        raise SystemExit(f"G0e FAILED: seat kill switch diff {d}")
     log("  G0e seat kill switch: PASS (diff 0.0)")
 
 n_params = sum(x.numel() for x in model.parameters())
-log(f"[pretrain] {{DEVICE}} | 96M | params {{n_params/1e6:.1f}}M | "
-    f"seat={{SEAT}} | seed={{SEED}}")
+log(f"[pretrain] {DEVICE} | 96M | params {n_params/1e6:.1f}M | "
+    f"seat={SEAT} | seed={SEED}")
 
 n_gpu = torch.cuda.device_count() if DEVICE == "cuda" else 1
 net = torch.nn.DataParallel(model) if n_gpu > 1 else model
 if n_gpu > 1:
-    log(f"  DataParallel across {{n_gpu}} GPUs")
+    log(f"  DataParallel across {n_gpu} GPUs")
 
 opt = torch.optim.AdamW(model.parameters(), lr=LR, betas=(0.9, 0.98),
                         weight_decay=0.01)
 accum = max(1, TOK_PER_STEP // (BATCH * SEQ))
 assert accum * BATCH * SEQ == TOK_PER_STEP, "eff batch must be 32768"
 warmup = min(500, max(10, steps // 20))
-log(f"  seq={{SEQ}} b={{BATCH}} accum={{accum}} eff={{BATCH*SEQ*accum}} "
-    f"tok/step | LR {{LR:.1e}} -> {{LR_MIN:.1e}} warmup={{warmup}}")
+log(f"  seq={SEQ} b={BATCH} accum={accum} eff={BATCH*SEQ*accum} "
+    f"tok/step | LR {LR:.1e} -> {LR_MIN:.1e} warmup={warmup}")
 
 
 def lr_at(step):
@@ -789,31 +789,31 @@ while step < steps:
             vram = (torch.cuda.memory_allocated() / 1e9
                     if DEVICE == "cuda" else 0.0)
             ml = sum(losses[-100:]) / max(1, len(losses[-100:]))
-            log(f"  step {{step}}/{{steps}} loss {{ml:.4f}} "
-                f"lr {{lr_at(step):.2e}} {{tps:.0f}} tok/s vram {{vram:.2f}}GB")
+            log(f"  step {step}/5444 loss {ml:.4f} "
+                f"lr {lr_at(step):.2e} {tps:.0f} tok/s vram {vram:.2f}GB")
             t0, micros = time.time(), 0
 
         if step % CKPT_EVERY == 0 or step == steps:
             m = net.module if hasattr(net, "module") else net
-            blob = {{"step": step,
+            blob = {"step": step,
                     "loss": sum(losses[-100:]) / len(losses[-100:]),
                     "model": m.state_dict(), "opt": opt.state_dict(),
                     "stage": "pretrain_v3", "seed": SEED, "seat": SEAT,
-                    "budget": total_budget}}
-            torch.save(blob, str(OUT / f"step_{{step}}.pt"))
+                    "budget": total_budget}
+            torch.save(blob, str(OUT / f"step_{step}.pt"))
             torch.save(blob, str(OUT / "latest.pt"))
             keeps = sorted(OUT.glob("step_*.pt"),
                            key=lambda p: int(p.stem.split("_")[1]))[-3:]
-            kn = {{p.name for p in keeps}}
+            kn = {p.name for p in keeps}
             for p in OUT.glob("step_*.pt"):
                 if p.name not in kn:
                     try:
                         p.unlink()
                     except OSError:
                         pass
-            log(f"  ckpt saved step_{{step}}.pt")
+            log(f"  ckpt saved step_{step}.pt")
 
-log(f"[pretrain] done at step {{step}}")
+log(f"[pretrain] done at step {step}")
 
 # ============================================================================
 # UPLOAD THE CHECKPOINT AS A DATASET
@@ -824,7 +824,7 @@ log(f"[pretrain] done at step {{step}}")
 # (the build SUCCEEDED, the download failed).
 #
 # So we upload it as a DATASET, and ARM 3 ATTACHES it as a read-only input.
-# The slug is {ckpt_slug}.
+# The slug is karthikeyanv2k/dk-pretrain-s13-ckpt.
 if step > 0:
     stage = Path("/kaggle/working/ckpt_ds")
     if stage.exists():
@@ -832,19 +832,19 @@ if step > 0:
     stage.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(OUT / "latest.pt", stage / "latest.pt")
     log(f"  staged latest.pt "
-        f"{{(stage / 'latest.pt').stat().st_size / 1e6:.1f}} MB")
-    (stage / "dataset-metadata.json").write_text(json.dumps({{
-        "title": "{ckpt_title}",
-        "id": "{ckpt_slug}",
-        "licenses": [{{"name": "CC0-1.0"}}],
+        f"{(stage / 'latest.pt').stat().st_size / 1e6:.1f} MB")
+    (stage / "dataset-metadata.json").write_text(json.dumps({
+        "title": "dk pretrain-s13 ckpt",
+        "id": "karthikeyanv2k/dk-pretrain-s13-ckpt",
+        "licenses": [{"name": "CC0-1.0"}],
         "isPrivate": True,
-    }}, indent=2), encoding="utf-8")
+    }, indent=2), encoding="utf-8")
     _tokfile = Path("/root/.kaggle/access_token")
     if _tokfile.exists():
         os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
     r = subprocess.run([sys.executable, "-m", "kaggle", "datasets", "create",
                         "-p", str(stage), "-r", "zip", "--dir-mode", "zip"],
                        capture_output=True, text=True)
-    log(f"DATASET_CREATE (checkpoint) rc {{r.returncode}}")
+    log(f"DATASET_CREATE (checkpoint) rc {r.returncode}")
     print((r.stdout or "")[-1200:], flush=True)
     print((r.stderr or "")[-1200:], flush=True)

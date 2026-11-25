@@ -200,6 +200,63 @@ def check_code(path: Path) -> dict:
         R["gates"]["K9_all_on_one_device"] = False
         R["K9_error"] = f"{type(e).__name__}: {e}"
 
+    # ---- K10: THE CHECKPOINT SAVE MUST WORK ---------------------------
+    # THE BUG THIS CATCHES (2026-11-25): the training kernel's template
+    # used .format(), so its literal braces had to be doubled. The
+    # checkpoint blob was written as:
+    #     blob = {{"step": step, ...}}
+    # which .format() turned into a SET CONTAINING A DICT, and:
+    #     TypeError: unhashable type: 'dict'
+    # killed all 3 training arms AT THE FIRST CHECKPOINT SAVE - after
+    # minutes of successful training. The log lines showed it too:
+    #     step {step}/{steps} loss {ml:.4f}   (printed literally)
+    #
+    # So the gate does what the kernel does: build a blob and SAVE it.
+    try:
+        import tempfile as _tf
+        import torch as _t
+        _tmp = Path(_tf.mkdtemp(prefix="dkckpt_"))
+        _m = mod.__dict__.get("DeltaKeepHybrid")
+        if _m:
+            _mm = _m()
+            _blob = {"step": 1, "loss": 1.0, "model": _mm.state_dict(),
+                     "opt": {}, "stage": "pretrain_v3", "seed": 13,
+                     "seat": False, "budget": 100}
+            _t.save(_blob, str(_tmp / "step_1.pt"))
+            _back = _t.load(str(_tmp / "step_1.pt"), map_location="cpu",
+                            weights_only=False)
+            R["gates"]["K10_ckpt_save_works"] = (
+                isinstance(_back, dict) and "model" in _back)
+            import shutil as _sh
+            _sh.rmtree(_tmp, ignore_errors=True)
+        else:
+            R["gates"]["K10_ckpt_save_works"] = False
+    except Exception as e:
+        R["gates"]["K10_ckpt_save_works"] = False
+        R["K10_error"] = f"{type(e).__name__}: {e}"
+
+    # ---- K11: NO DOUBLED BRACES, NO UNRENDERED SENTINELS --------------
+    # The doubled-brace bug made the progress lines print their own
+    # braces: "step {{step}}/{{steps}}". After the fix they are SINGLE
+    # braces in an f-string, which is CORRECT:
+    #     log(f"  step {step}/{steps} loss {ml:.4f}")
+    # So the gate must flag DOUBLE braces (the bug), not single ones.
+    # It also flags any unrendered __SENTINEL__.
+    leftover = []
+    if "{{" in src or "}}" in src:
+        leftover.append("doubled braces")
+    for ph in ("{step}", "{steps}", "{ml}", "{tps}", "{vram}", "{loss}"):
+        # a doubled-brace leftover looks like {{step}} - already caught.
+        # a single one in an f-string is fine.
+        if "{{" + ph[1:] in src:
+            leftover.append(ph)
+    import re as _r
+    sent = _r.findall(r"__[A-Z_]+__", src)
+    if sent:
+        leftover.append(f"unrendered sentinels: {sorted(set(sent))[:4]}")
+    R["gates"]["K11_no_literal_placeholders"] = not leftover
+    R["leftover_placeholders"] = leftover
+
     R["PASS"] = all(R["gates"].values())
     return R
 

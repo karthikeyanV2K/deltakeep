@@ -62,10 +62,10 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-SEED = {seed}
-TOKENS = {tokens}
-STEPS = {steps}
-BATCH = {batch}
+SEED = __SEED__
+TOKENS = __TOKENS__
+STEPS = __STEPS__
+BATCH = __BATCH__
 LR = 1e-4
 LR_MIN = 1e-5
 REPLAY_FRAC = 0.10
@@ -79,7 +79,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 
 def log(msg):
-    print(f"{{time.strftime('%H:%M:%S')}} {{msg}}", flush=True)
+    print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
 
 
 def find_inputs():
@@ -91,7 +91,7 @@ def find_inputs():
     root = Path("/kaggle/input")
     stage = Path("/kaggle/working/corpus")
     stage.mkdir(parents=True, exist_ok=True)
-    found = {{}}
+    found = {}
     base_ckpt = None
     tok = None
     if root.exists():
@@ -121,9 +121,9 @@ def find_inputs():
                 t.symlink_to(tok)
             except OSError:
                 shutil.copyfile(tok, t)
-    log(f"corpus sources: {{sorted(found)}}")
-    log(f"tokenizer: {{tok}}")
-    log(f"base checkpoint: {{base_ckpt}}")
+    log(f"corpus sources: {sorted(found)}")
+    log(f"tokenizer: {tok}")
+    log(f"base checkpoint: {base_ckpt}")
     if not found:
         raise SystemExit("NO CORPUS SHARDS under /kaggle/input")
     if base_ckpt is None:
@@ -166,9 +166,9 @@ def build_masks(windows, marker, seq=None):
             if end > start:
                 labels[b, start:end] = windows[b, start:end]
                 n_loss += end - start
-    stats = {{"loss_tokens": n_loss, "total_tokens": n_total,
+    stats = {"loss_tokens": n_loss, "total_tokens": n_total,
               "fraction": n_loss / max(1, n_total),
-              "windows_with_loss": n_with, "windows_total": B}}
+              "windows_with_loss": n_with, "windows_total": B}
     return labels, stats
 
 
@@ -210,7 +210,7 @@ tok_path = corpus_dir / "tokenizer-32k-digit.json"
 from tokenizers import Tokenizer
 tok = Tokenizer.from_file(str(tok_path))
 marker = tok.encode(MASK_MARKER).ids
-log(f"[sft] marker {{MASK_MARKER!r}} -> {{marker}}")
+log(f"[sft] marker {MASK_MARKER!r} -> {marker}")
 
 # ---- the mask assert, BEFORE any training -----------------------------
 # The check MUST sample the INSTRUCTIONS shard. The corpus mix is mostly
@@ -219,22 +219,22 @@ log(f"[sft] marker {{MASK_MARKER!r}} -> {{marker}}")
 # wrong.
 instr_path = corpus_dir / "shard_instructions_train_u16.bin"
 if not instr_path.exists():
-    raise SystemExit(f"instructions shard missing: {{instr_path}}")
+    raise SystemExit(f"instructions shard missing: {instr_path}")
 instr = np.memmap(str(instr_path), dtype=np.uint16, mode="r")
 if len(instr) < 2048:
-    raise SystemExit(f"instructions shard too small: {{len(instr)}} tokens")
+    raise SystemExit(f"instructions shard too small: {len(instr)} tokens")
 
 rng0 = random.Random(0)
 xb = np.stack([np.asarray(instr[rng0.randrange(0, len(instr) - SEQ - 1):
                                  rng0.randrange(0, len(instr) - SEQ - 1) + SEQ + 1],
                           dtype=np.int64) for _ in range(BATCH)])
 labels0, st0 = build_masks(xb, marker)
-log(f"[sft] MASK CHECK: {{st0}}")
+log(f"[sft] MASK CHECK: {st0}")
 if st0["windows_with_loss"] == 0:
     raise SystemExit("FATAL: no window contained the response marker. "
                      "Refusing to train on all-masked data.")
 if st0["fraction"] < 0.05:
-    raise SystemExit(f"FATAL: only {{st0['fraction']:.1%}} of tokens are "
+    raise SystemExit(f"FATAL: only {st0['fraction']:.1%} of tokens are "
                      f"loss-bearing. The mask is broken.")
 
 # ---- the model ---------------------------------------------------------
@@ -242,33 +242,33 @@ model = DeltaKeepHybrid().to(DEVICE)
 ck = torch.load(str(base_ckpt), map_location="cpu", weights_only=False)
 missing, unexpected = model.load_state_dict(ck["model"], strict=False)
 if missing:
-    raise SystemExit(f"base checkpoint does not fit: {{list(missing)[:5]}}")
-log(f"[sft] base loaded {{base_ckpt.name}} @ step {{ck.get('step')}} "
-    f"(loss {{ck.get('loss')}})")
+    raise SystemExit(f"base checkpoint does not fit: {list(missing)[:5]}")
+log(f"[sft] base loaded {base_ckpt.name} @ step {ck.get('step')} "
+    f"(loss {ck.get('loss')})")
 
 n_gpu = torch.cuda.device_count() if DEVICE == "cuda" else 1
 net = torch.nn.DataParallel(model) if n_gpu > 1 else model
 if n_gpu > 1:
-    log(f"  DataParallel across {{n_gpu}} GPUs")
+    log(f"  DataParallel across {n_gpu} GPUs")
 
 opt = torch.optim.AdamW(model.parameters(), lr=LR, betas=(0.9, 0.98),
                         weight_decay=0.01)
 accum = max(1, TOK_PER_STEP // (BATCH * SEQ))
 assert accum * BATCH * SEQ == TOK_PER_STEP, "eff batch must be 32768"
 warmup = min(200, max(10, STEPS // 20))
-log(f"[sft] {{DEVICE}} | 96M | seq={{SEQ}} b={{BATCH}} accum={{accum}} "
-    f"eff={{BATCH*SEQ*accum}} tok/step | LR {{LR:.1e}} -> {{LR_MIN:.1e}} "
-    f"warmup={{warmup}} | replay={{REPLAY_FRAC:.0%}}")
+log(f"[sft] {DEVICE} | 96M | seq={SEQ} b={BATCH} accum={accum} "
+    f"eff={BATCH*SEQ*accum} tok/step | LR {LR:.1e} -> {LR_MIN:.1e} "
+    f"warmup={warmup} | replay={REPLAY_FRAC:.0%}")
 
 # ---- the data ----------------------------------------------------------
 # the instruction shard (SFT) + the generic shards (replay)
-shards = {{}}
+shards = {}
 for name in ("instructions", "fineweb", "python", "wikipedia", "stories",
              "drills"):
-    p = corpus_dir / f"shard_{{name}}_train_u16.bin"
+    p = corpus_dir / f"shard_{name}_train_u16.bin"
     if p.exists():
         shards[name] = np.memmap(str(p), dtype=np.uint16, mode="r")
-log(f"[sft] shards: {{ {{k: len(v) for k, v in shards.items()}} }}")
+log(f"[sft] shards: { {k: len(v) for k, v in shards.items()} }")
 
 
 def instr_window():
@@ -339,31 +339,31 @@ while step < STEPS:
             vram = (torch.cuda.memory_allocated() / 1e9
                     if DEVICE == "cuda" else 0.0)
             ml = sum(losses[-100:]) / max(1, len(losses[-100:]))
-            log(f"  step {{step}}/{{STEPS}} loss {{ml:.4f}} "
-                f"lr {{lr_at(step):.2e}} {{tps:.0f}} tok/s "
-                f"vram {{vram:.2f}}GB replay={{n_rep}}")
+            log(f"  step {step}/{STEPS} loss {ml:.4f} "
+                f"lr {lr_at(step):.2e} {tps:.0f} tok/s "
+                f"vram {vram:.2f}GB replay={n_rep}")
             t0, micros = time.time(), 0
 
         if step % CKPT_EVERY == 0 or step == STEPS:
             m = net.module if hasattr(net, "module") else net
-            blob = {{"step": step,
+            blob = {"step": step,
                     "loss": sum(losses[-100:]) / len(losses[-100:]),
                     "model": m.state_dict(), "opt": opt.state_dict(),
-                    "stage": "sft", "base_step": ck.get("step")}}
-            torch.save(blob, str(OUT / f"step_{{step}}.pt"))
+                    "stage": "sft", "base_step": ck.get("step")}
+            torch.save(blob, str(OUT / f"step_{step}.pt"))
             torch.save(blob, str(OUT / "latest.pt"))
             keeps = sorted(OUT.glob("step_*.pt"),
                            key=lambda p: int(p.stem.split("_")[1]))[-3:]
-            kn = {{p.name for p in keeps}}
+            kn = {p.name for p in keeps}
             for p in OUT.glob("step_*.pt"):
                 if p.name not in kn:
                     try:
                         p.unlink()
                     except OSError:
                         pass
-            log(f"  ckpt saved step_{{step}}.pt")
+            log(f"  ckpt saved step_{step}.pt")
 
-log(f"[sft] done at step {{step}}")
+log(f"[sft] done at step {step}")
 '''
 
 
@@ -382,12 +382,19 @@ def build_sft_kernel(seed: int = 13, tokens: int = 131_072_000,
         "            from seat import SeatAddress",
         "            SeatAddress = None")
     steps = tokens // 32768
-    return (SFT_KERNEL.format(seed=seed, tokens=tokens, steps=steps,
-                               batch=batch)
+    return (SFT_KERNEL
+            .replace("__SEED__", str(seed))
+            .replace("__TOKENS__", str(tokens))
+            .replace("__STEPS__", str(steps))
+            .replace("__BATCH__", str(batch))
             + retention
             + "\n\n"
             + model_src
-            + SFT_FOOTER)
+            + SFT_FOOTER
+            .replace("__SEED__", str(seed))
+            .replace("__TOKENS__", str(tokens))
+            .replace("__STEPS__", str(steps))
+            .replace("__BATCH__", str(batch)))
 
 
 def main() -> None:
