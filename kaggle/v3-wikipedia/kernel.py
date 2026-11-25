@@ -1474,7 +1474,29 @@ _orig_main = main
 
 def main(*_a, **_k):
     """The driver's entry point: build ONLY this account's source."""
-    # the isolation (mix.<SRC> = its share, every other share = 0)
+    # THE ISOLATION.
+    #
+    # mix.<SRC> MUST BE SET TO 1.0, UNCONDITIONALLY.
+    #
+    # This build IS this source - the whole TARGET belongs to it. The
+    # builder computes each source's budget as `target * mix.<source>`, so
+    # leaving the owned source at its SPEC share (0.1 for wikipedia) made
+    # the builder build only 12M tokens against a 120M target. The
+    # previous code was:
+    #     if getattr(mix, SRC) <= 0:
+    #         setattr(mix, SRC, 1.0)
+    # which only fires when the share was ALREADY zero - i.e. never, for
+    # the owned source. So the share stayed at its spec value and every
+    # kernel built 1/10th (or 1/15th, or 1/2.5th) of its target.
+    #
+    # MEASURED (the build that exposed this):
+    #     wikipedia   target 120,000,000   built  12,000,536   0.10x
+    #     stories     target 120,000,000   built  12,000,204   0.10x
+    #     drills      target 180,000,000   built  27,070,325   0.15x
+    #     instructions target 180,000,000  built  12,420,034   0.07x
+    #     python      target 200,000,000   built   3,951,842   0.02x
+    #     fineweb     target 480,000,000   built 470,349,224   0.98x  (fineweb
+    #                is the only one whose spec share is close to 1)
     mix = Mix(seed=13)
     _all = {"fineweb": mix.fineweb, "python": mix.python,
             "wikipedia": mix.wikipedia, "stories": mix.stories,
@@ -1482,8 +1504,8 @@ def main(*_a, **_k):
     for _k in list(_all):
         if _k != SRC:
             setattr(mix, _k, 0.0)
-    if getattr(mix, SRC) <= 0:
-        setattr(mix, SRC, 1.0)
+    # THE OWNED SOURCE OWNS 100% OF THIS BUILD.
+    setattr(mix, SRC, 1.0)
 
     # PROVE THE ISOLATION IN THE LOG. Two bugs in this project hid behind
     # a perfect-looking isolation block, so the kernel now says what its
@@ -1569,10 +1591,16 @@ def main(*_a, **_k):
         "isPrivate": True,
     }, indent=2), encoding="utf-8")
 
+    # THE UPLOAD FIX: the kernel's kaggle CLI is 2.0.2 (broken).
+    # We must UPGRADE it first, then use the 'kaggle' command directly
+    # (not 'python -m kaggle' which fails with "No module named kaggle.__main__").
+    print("  upgrading kaggle CLI...", flush=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-U", "kaggle"],
+                   capture_output=True, text=True)
     _tokfile = Path("/root/.kaggle/access_token")
     if _tokfile.exists():
         os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
-    r = subprocess.run([sys.executable, "-m", "kaggle", "datasets", "create",
+    r = subprocess.run(["kaggle", "datasets", "create",
                         "-p", str(stage), "-r", "zip", "--dir-mode", "zip"],
                        capture_output=True, text=True)
     print("DATASET_CREATE rc", r.returncode, flush=True)

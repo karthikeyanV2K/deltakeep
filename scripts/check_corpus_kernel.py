@@ -124,12 +124,24 @@ def check(path: Path) -> dict:
             src_name = src_name.group(1) if src_name else "fineweb"
             ns["SRC"] = src_name
             # run the isolation block VERBATIM - from `mix = Mix(...)`
-            # through the end of the `if getattr(mix, SRC) <= 0:` block
-            iso = re.search(
+            # through the `setattr(mix, SRC, 1.0)` that gives the owned
+            # source the whole target.
+            #
+            # We take the LAST match: the kernel has an OLD module-level
+            # isolation block (from the builder) AND the driver's block.
+            # The driver's is the one that runs.
+            isos = list(re.finditer(
                 r"mix = Mix\(seed=13\).*?setattr\(mix, SRC, 1\.0\)",
-                src, re.S)
+                src, re.S))
+            iso = isos[-1] if isos else None
             if iso:
-                exec(compile(iso.group(0), str(path), "exec"), ns)
+                # the block lives INSIDE main(), so it is indented - dedent
+                # it before exec'ing it standalone
+                block = iso.group(0)
+                block = "\n".join(line[4:] if line.startswith("    ")
+                                  else line
+                                  for line in block.splitlines())
+                exec(compile(block, str(path), "exec"), ns)
                 mix = ns["mix"]
             else:
                 mix = Mix(seed=13)
@@ -138,20 +150,25 @@ def check(path: Path) -> dict:
                     "instructions", "drills")}
             R["shares_after_isolation"] = {k: round(v, 3) for k, v
                                            in got.items()}
-            # THE OWNED SOURCE KEEPS ITS SPEC SHARE. The isolation code
-            # only forces `mix.<SRC> = 1.0` if it was already <= 0, which
-            # never happens for the owned source. So the correct assertion
-            # is: the OWNED share is its spec value (positive), and every
-            # OTHER share is exactly 0.
+            # THE OWNED SOURCE MUST BE 1.0.
+            #
+            # This build IS this source - the whole TARGET belongs to it.
+            # The builder computes each source's budget as
+            # `target * mix.<source>`, so if the owned source keeps its
+            # SPEC share (0.1 for wikipedia) the builder builds only 12M
+            # tokens against a 120M target.
+            #
+            # (An earlier version of this gate asserted the owned share
+            # was its SPEC value, which was me adjusting the GATE to match
+            # the BUG. The code was wrong, not the gate.)
             SPEC = {"fineweb": 0.40, "python": 0.10, "wikipedia": 0.10,
                     "instructions": 0.15, "stories": 0.10, "drills": 0.15}
-            ok = (abs(got[src_name] - SPEC[src_name]) < 1e-9
+            ok = (abs(got[src_name] - 1.0) < 1e-9
                   and all(got[k] == 0.0 for k in got if k != src_name))
             R["gates"]["T3_isolation_works"] = ok
             if not ok:
                 R["T3_error"] = (
-                    f"src={src_name} own={got[src_name]} "
-                    f"(want {SPEC[src_name]}) "
+                    f"src={src_name} own={got[src_name]} (want 1.0) "
                     f"others={ {k: v for k, v in got.items() if k != src_name} }")
     except Exception as e:
         R["gates"]["T3_isolation_works"] = False
