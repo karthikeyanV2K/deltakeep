@@ -161,15 +161,28 @@ class SeatAddress(nn.Module):
         emb: (B, T, D) token embeddings
         ids: (B, T) the SAME token ids that produced emb
         -> (B, T, D)
+
+        THE DEVICE: under DataParallel, `ids` may be on cuda:1 while the
+        seat table is on cuda:0 (or the reverse). The seat lookup MUST
+        use the seat table's device, or the embedding lookup crashes:
+            RuntimeError: Expected all tensors to be on the same device,
+            but got index is on cuda:1, different from other tensors on
+            cuda:0
+        So we move the seat indices to the seat table's device, and the
+        result back to the embedding's device.
         """
         if self.digit_mask.numel() == 0:
             return emb
+        # the seat table's device - NOT the ids' device
+        w_dev = self.seats.weight.device
+        emb_dev = emb.device
         seats = self.seat_ids(ids)                       # (B, T)
         dm = self._digit_lookup(ids)                     # (B, T) bool
-        seat_emb = self.seats(seats)                    # (B, T, D)
+        seat_emb = self.seats(seats.to(w_dev))           # (B, T, D)
         # only digits get the seat signal
-        add = seat_emb * dm.unsqueeze(-1).to(seat_emb.dtype)
-        return emb + add * self.seat_scale.to(emb.dtype)
+        add = seat_emb * dm.unsqueeze(-1).to(seat_emb.dtype).to(w_dev)
+        add = add * self.seat_scale.to(w_dev)
+        return emb + add.to(emb_dev)
 
 
 def digits_in_vocab(tokenizer) -> list[int]:

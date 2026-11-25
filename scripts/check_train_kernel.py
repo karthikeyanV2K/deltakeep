@@ -257,6 +257,38 @@ def check_code(path: Path) -> dict:
     R["gates"]["K11_no_literal_placeholders"] = not leftover
     R["leftover_placeholders"] = leftover
 
+    # ---- K12: THE SEAT FORWARD MUST SURVIVE A SECOND GPU -------------
+    # THE BUG THIS CATCHES (2026-11-25): ARM 4 died with
+    #   RuntimeError: Expected all tensors to be on the same device, but
+    #   got index is on cuda:1, different from other tensors on cuda:0
+    # DataParallel splits the batch across GPUs, so the ids arrive on
+    # cuda:1 while the seat table is on cuda:0. The seat lookup must use
+    # the seat table's device.
+    #
+    # So the gate does exactly that: put the ids on a DIFFERENT device
+    # from the seat table and run the forward.
+    try:
+        import torch as _t
+        seat_cls = mod.__dict__.get("SeatAddress")
+        model_cls = mod.__dict__.get("DeltaKeepHybrid")
+        if seat_cls and _t.cuda.is_available() and _t.cuda.device_count() > 1:
+            _m3 = model_cls(seat=True).to("cuda:0")
+            _m3.seat.set_digit_ids(list(range(16, 26)), vocab_size=32000)
+            _ids1 = _t.randint(0, 32000, (2, 64), device="cuda:1")
+            with _t.no_grad():
+                _out = _m3.seat(_m3.embed(_ids1.to("cuda:0")),
+                                _ids1)
+            R["gates"]["K12_seat_cross_device"] = bool(
+                _out.device.type == "cuda")
+        else:
+            # one GPU (or none): the single-device check above is enough
+            R["gates"]["K12_seat_cross_device"] = True
+            R["K12_note"] = ("needs 2 GPUs to test; single-GPU path "
+                             "covered by K9")
+    except Exception as e:
+        R["gates"]["K12_seat_cross_device"] = False
+        R["K12_error"] = f"{type(e).__name__}: {e}"
+
     R["PASS"] = all(R["gates"].values())
     return R
 

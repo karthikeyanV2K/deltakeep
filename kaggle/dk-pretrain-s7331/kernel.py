@@ -239,11 +239,20 @@ class SeatAddress(nn.Module):
     def forward(self, emb, ids):
         if self.digit_mask.numel() == 0:
             return emb
+        # THE DEVICE: under DataParallel, ids may be on cuda:1 while the
+        # seat table is on cuda:0. The seat lookup MUST use the seat
+        # table's device:
+        #   RuntimeError: Expected all tensors to be on the same device,
+        #   but got index is on cuda:1, different from other tensors on
+        #   cuda:0
+        w_dev = self.seats.weight.device
+        emb_dev = emb.device
         seats = self.seat_ids(ids)
         dm = self._digit_lookup(ids)
-        seat_emb = self.seats(seats)
-        add = seat_emb * dm.unsqueeze(-1).to(seat_emb.dtype)
-        return emb + add * self.seat_scale.to(emb.dtype)
+        seat_emb = self.seats(seats.to(w_dev))
+        add = seat_emb * dm.unsqueeze(-1).to(seat_emb.dtype).to(w_dev)
+        add = add * self.seat_scale.to(w_dev)
+        return emb + add.to(emb_dev)
 
 
 def digits_in_vocab(tokenizer):
