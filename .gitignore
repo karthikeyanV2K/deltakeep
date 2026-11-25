@@ -1,67 +1,51 @@
-# Python
-__pycache__/
-*.py[cod]
-*.err
-
-# Virtual environments
-.venv/
-venv/
-env/
-
-# Model checkpoints (1.1GB each - never commit)
-*.pt
-*.safetensors
-*.gguf
-
-# Data artifacts (built by data/build_real.py)
-data/mmap/
-data/raw/
-*.bin
-
-# Corpus v3 build artifacts (data/build_v3.py) - shards are huge, never commit
+# ---------------------------------------------------------------- data ----
+# the built corpus (1.3 GB of u16 shards) - never commit
 data/v3/
 data/v3_smoke/
-data/v3_*/
-chain/
-*.progress
+data/v3*/
+_corpus_dl/
+_stage/
+_downloads/
+*.bin
+*.u16
+instruction_pairs.jsonl
 
-# Run ledger (append-only, but local-only)
-runs/
+# ---------------------------------------------------------------- runs ----
+# logs and downloaded kernel outputs - large and regenerable
+runs/_arm_logs/
+runs/*.log
+runs/*.txt
+_logs*/
+_lo*/
+_lw/
+_pylog*/
+_fineweb_log*/
+_a1/
+_a4/
+_arm*/
+run*.log
 
-# Logs
-logs/
-train/logs/
-eval/logs/
-night.log
-*.log
+# --------------------------------------------------------------- models ---
+# checkpoints (3.4 GB each)
+*.pt
+*.pth
+*.safetensors
+train/ckpts*/
+ckpts*/
+checkpoints*/
 
-# OS
-Thumbs.db
-.DS_Store
-kaggle/v2big-runner/log2/
-kaggle/v2big-runner/log4/
-kaggle/v2big-runner/log5/
-kaggle/v2big-runner/log6/
-kaggle/v2big-runner/log7/
-kaggle/v2big-runner/log8/
-kaggle/v2big-runner/log/
+# ---------------------------------------------------------------- misc ----
+_t.txt
+*.err
+*.partial
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+*.log.old
 
-kaggle/v2big-runner/log9/
-kaggle/v2big-runner/log10/
-kaggle/v2big-runner/live/
-kaggle/canonical/
-
-kaggle/v2big-runner/log/
-kaggle/v2big-runner/log2/
-kaggle/v2big-runner/log3/
-kaggle/v2big-runner/log4/
-kaggle/v2big-runner/log5/
-kaggle/v2big-runner/log6/
-kaggle/v2big-runner/log7/
-kaggle/v2big-runner/log8/
-kaggle/v2big-runner/log11/
-kaggle/v2big-runner/log12/
-kaggle/v2big-runner/log10/
-kaggle/v2big-runner/log9/
-kaggle/v2big-runner/live/
-kaggle/canonical/
+# ---------------------------------------------------------------- docs ----
+# keep the RESULTS and the AUDIT - they are the point of the repo
+!docs/*.md
+!*.md
