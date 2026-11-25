@@ -49,3 +49,9 @@ venv/
 # keep the RESULTS and the AUDIT - they are the point of the repo
 !docs/*.md
 !*.md
+
+# stray logs from parked projects
+parked/**/*.log
+parked/**/check.log
+_smoke.log
+
