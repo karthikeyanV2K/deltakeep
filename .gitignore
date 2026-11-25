@@ -11,10 +11,14 @@ _downloads/
 instruction_pairs.jsonl
 
 # ---------------------------------------------------------------- runs ----
-# logs and downloaded kernel outputs - large and regenerable
+# the downloaded kernel OUTPUTS and the raw stdout logs - large and
+# regenerable. The LEDGER and the JSON summaries ARE committed: they are
+# the record of what happened, and they are small.
 runs/_arm_logs/
 runs/*.log
 runs/*.txt
+runs/*_stderr.log
+runs/*_stdout.log
 _logs*/
 _lo*/
 _lw/
@@ -36,6 +40,7 @@ checkpoints*/
 
 # ---------------------------------------------------------------- misc ----
 _t.txt
+_smoke.log
 *.err
 *.partial
 __pycache__/
@@ -50,8 +55,6 @@ venv/
 !docs/*.md
 !*.md
 
-# stray logs from parked projects
+# the stray logs from the parked projects
 parked/**/*.log
 parked/**/check.log
-_smoke.log
-

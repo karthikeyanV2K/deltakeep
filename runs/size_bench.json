@@ -1,0 +1,22 @@
+{
+  "96M (default)": {
+    "batch": 8,
+    "grad_ckpt": false,
+    "micro_s": 11.5258,
+    "accum": 4,
+    "step_s": 46.1,
+    "eff_tok_s": 710.8,
+    "vram_gb": 12.11,
+    "params_m": 94.9
+  },
+  "305M": {
+    "batch": 2,
+    "grad_ckpt": false,
+    "micro_s": 9.8495,
+    "accum": 16,
+    "step_s": 157.59,
+    "eff_tok_s": 207.9,
+    "vram_gb": 9.66,
+    "params_m": 299.6
+  }
+}

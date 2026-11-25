@@ -1,0 +1,19 @@
+14:53:58 [sft] marker '\n### Response:\n' -> [199, 802, 6441, 26, 199]
+14:53:58 [sft] corpus: {"fineweb": {"tokens": 784749, "share": 0.3893}, "drills": {"tokens": 369864, "share": 0.1835}, "instructions": {"tokens": 271287, "share": 0.1346}, "stories": {"tokens": 196782, "share": 0.0976}, "python": {"tokens": 196766, "share": 0.0976}, "wikipedia": {"tokens": 196370, "share": 0.0974}}
+14:54:03 [sft] cuda | seq=1024 b=2 accum=16 eff=32768 tok/step | LR 1.0e-04 -> 1.0e-05 warmup=200 | replay=10% | amp=torch.bfloat16 | base_step=0
+14:54:03 [sft] MASK CHECK: {'loss_tokens': 0, 'total_tokens': 2048, 'fraction': 0.0, 'windows_with_loss': 0, 'windows_total': 2}
+15:02:27 [sft] marker '\n### Response:\n' -> [199, 802, 6441, 26, 199]
+15:02:27 [sft] corpus: {"fineweb": {"tokens": 784749, "share": 0.3893}, "drills": {"tokens": 369864, "share": 0.1835}, "instructions": {"tokens": 271287, "share": 0.1346}, "stories": {"tokens": 196782, "share": 0.0976}, "python": {"tokens": 196766, "share": 0.0976}, "wikipedia": {"tokens": 196370, "share": 0.0974}}
+15:02:32 [sft] cuda | seq=1024 b=2 accum=16 eff=32768 tok/step | LR 1.0e-04 -> 1.0e-05 warmup=200 | replay=10% | amp=torch.bfloat16 | base_step=0
+15:02:32 [sft] MASK CHECK (instructions shard): {'loss_tokens': 943, 'total_tokens': 2048, 'fraction': 0.46044921875, 'windows_with_loss': 2, 'windows_total': 2}
+15:02:32   WARNING: loss-bearing fraction 46.0% < 60% - the windows are mostly prompt
+15:03:06   smoke PASS: 5 optimizer steps, mask + replay + ckpt paths live
+15:03:10   ckpt saved X:\Ai\Temp\deltakeep\train\ckpts_sft_smoke\step_5.pt
+15:03:10 sft done at step 5
+18:02:11 [sft] marker '\n### Response:\n' -> [199, 801, 6447, 26, 199]
+18:02:11 [sft] corpus: {"fineweb": {"tokens": 784587, "share": 0.3904}, "drills": {"tokens": 370323, "share": 0.1843}, "instructions": {"tokens": 263892, "share": 0.1313}, "python": {"tokens": 197497, "share": 0.0983}, "stories": {"tokens": 196811, "share": 0.0979}, "wikipedia": {"tokens": 196366, "share": 0.0977}}
+18:02:15 [sft] cuda | seq=1024 b=2 accum=16 eff=32768 tok/step | LR 1.0e-04 -> 1.0e-05 warmup=200 | replay=10% | amp=torch.bfloat16 | base_step=0
+18:02:15 [sft] MASK CHECK (instructions shard): {'loss_tokens': 1799, 'total_tokens': 2048, 'fraction': 0.87841796875, 'windows_with_loss': 2, 'windows_total': 2}
+18:02:47   smoke PASS: 5 optimizer steps, mask + replay + ckpt paths live
+18:02:49   ckpt saved X:\Ai\Temp\deltakeep\train\ckpts_sft_smoke\step_5.pt
+18:02:49 sft done at step 5

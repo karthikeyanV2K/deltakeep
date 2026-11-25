@@ -1,0 +1,2 @@
+{"ts": "2026-11-21T23:37:16", "host": "MSI", "arm": "test", "metric": "test_metric", "value": 1.0, "domain": "test", "control": "", "on_domain": true, "seed": null, "steps": null, "note": "first entry"}
+{"ts": "2026-11-22T22:25:59", "host": "MSI", "arm": "sft-5", "metric": "instruction_follow_contains", "value": 0.0, "domain": "instructions", "control": "", "on_domain": true, "seed": null, "steps": 5, "note": "G1 follow_delta=Nonepts forget_worst=None G1_PASS=None"}

@@ -1,0 +1,115 @@
+{
+  "ckpt": "train/ckpts_sft_smoke/latest.pt",
+  "model": "305m",
+  "step": 5,
+  "stage": "sft",
+  "corpus": "data\\v3_smoke",
+  "sft_completion_loss": 10.2415,
+  "per_source_loss": {
+    "drills": 10.4148,
+    "fineweb": 10.4705,
+    "instructions": 10.4193,
+    "python": 10.4439,
+    "stories": 10.4121,
+    "wikipedia": 10.4868
+  },
+  "instruction_follow": {
+    "n": 10,
+    "nonempty_rate": 0.0,
+    "contains_rate": 0.0,
+    "exact_rate": 0.0,
+    "mean_gen_len": 0.0
+  },
+  "samples": [
+    {
+      "prompt": "### Instruction:\nHelp write a letter of 100 -200 words to my future self for Kyra, reflecting on her goals and aspirations.### Response:\n",
+      "gold": "Dear Future Self,\n\nI hope you're happy and proud of what you've achieved. As I write this, I'm excited to think about our goals and how far you've come. One goal was to be a machine learning engineer.",
+      "gen": "",
+      "exact": false,
+      "contains": false,
+      "nonempty": false,
+      "len": 0
+    },
+    {
+      "prompt": "tory. Its contents, as much literature as science, offer profound insight into the human condition—and into the brilliant, complex mind of the study’s longtime director, George Vaillant.### Response:\n",
+      "gold": "Across the span of 72 years, the inquisitive minds of Harvard researchers have diligently delved into this profound inquiry, accompanying 268 individuals as they embarked upon their collegiate journey",
+      "gen": "",
+      "exact": false,
+      "contains": false,
+      "nonempty": false,
+      "len": 0
+    },
+    {
+      "prompt": "icate intellect of the study's venerable steward, George Vaillant.\n### Instruction:\nCreate Python function that takes a nxn matrix as an input and performs a Gaussian blur on said matrix### Response:\n",
+      "gold": "Sure thing! Here is code that takes a nxn matrix and performs a Gaussian blur on it:\n\nimport cv2\nimport numpy\n\n# Create a matrix\nmatrix = []\nrow = []\n# Replace n with desired matrix size\nfor i in xran",
+      "gen": "",
+      "exact": false,
+      "contains": false,
+      "nonempty": false,
+      "len": 0
+    },
+    {
+      "prompt": "abase using SQLAlchemy, defines a schema for storing information about books (title, author, publication date, etc.), and provides CRUD operations for managing the book data. PLAINFORMAT### Response:\n",
+      "gold": "```python\nfrom sqlalchemy import create_engine, Column, Integer, String, Date\nfrom sqlalchemy.ext.declarative import declarative_base\nfrom sqlalchemy.orm import sessionmaker\n\n# Define the Book schema\n",
+      "gen": "",
+      "exact": false,
+      "contains": false,
+      "nonempty": false,
+      "len": 0
+    },
+    {
+      "prompt": "blems (addition, subtraction, multiplication, and division) for users to solve. The program should keep track of the user's score and display it after each problem is solved.\nPLAINFORMAT### Response:\n",
+      "gold": "import java.util.Scanner;\nimport java.util.Random;\n\npublic class MathProblems {\n    public static void main(String[] args) {\n        Scanner scanner = new Scanner(System.in);\n        Random random = n",
+      "gen": "",
+      "exact": false,
+      "contains": false,
+      "nonempty": false,
+      "len": 0
+    },
+    {
+      "prompt": " }\n}\n### Instruction:\nCreate a GoLang application that uses goroutines to download multiple web pages concurrently. The URLs are read from a text file provided via command-line argument.### Response:\n",
+      "gold": "Here is a simple GoLang application that uses goroutines to download multiple web pages concurrently. The URLs are read from a text file provided via command-line argument.\n\n```go\npackage main\n\nimport",
+      "gen": "",
+      "exact": false,
+      "contains": false,
+      "nonempty": false,
+      "len": 0
+    },
+    {
+      "prompt": " implements a simple singly linked list with methods for adding elements at the beginning, end, and specified index, removing elements by value, and printing the entire list.\nPLAINFORMAT### Response:\n",
+      "gold": "class Node:\n    def __init__(self, data=None):\n        self.data = data\n        self.next = None\n\nclass SinglyLinkedList:\n    def __init__(self):\n        self.head = None\n\n    def add_at_beginning(sel",
+      "gen": "",
+      "exact": false,
+      "contains": false,
+      "nonempty": false,
+      "len": 0
+    },
+    {
+      "prompt": "_value(3)\n    sll.print_list()  # Output: 1 -> 2 -> None\n### Instruction:\nCreate a dictionary for counting the occurrence of each letter in the given string.\nstring = \"hello world\"\n#TODO### Response:\n",
+      "gold": "string = \"hello world\"\nletter_counts = {}\n\nfor letter in string:\n    if letter in letter_counts:\n       letter_counts[letter] += 1\n    else:\n        letter_counts[letter] = 1\n\nprint(letter_counts)\n###",
+      "gen": "",
+      "exact": false,
+      "contains": false,
+      "nonempty": false,
+      "len": 0
+    },
+    {
+      "prompt": "gs.\ndef reverse_string(user_string): \n  if len(user_string) == 0: \n    return \"\" \n  else: \n    return reverse_string(user_string[1:]) + user_string[0] \n    \nprint(reverse_string(“test”))### Response:\n",
+      "gold": "def reverse_string(user_string): \n  reversed_string = ''\n  if len(user_string) == 0: \n    return \"\" \n  else: \n    reversed_string = reverse_string(user_string[1:]) + user_string[0] \n    return reverse",
+      "gen": "",
+      "exact": false,
+      "contains": false,
+      "nonempty": false,
+      "len": 0
+    },
+    {
+      "prompt": "string(user_string))\n### Instruction:\nCreate a Java program which takes an integer array as a parameter, sorts the array in ascending order, and returns the sorted array.\n[3, 5, 9, 1, 6]### Response:\n",
+      "gold": "public int[] SortIntegerArray(int[] nums)\n{\n    Arrays.sort(nums);\n    return nums;\n}\n### Instruction:\nWrite a code to generate the multiplication table of a given integer.\nx = 5",
+      "gen": "",
+      "exact": false,
+      "contains": false,
+      "nonempty": false,
+      "len": 0
+    }
+  ]
+}
