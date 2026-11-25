@@ -207,7 +207,15 @@ class SeatAddress(nn.Module):
         for i in ids:
             if i < vocab_size:
                 m[i] = True
-        self.digit_mask = m
+        # THE MASK MUST BE ON THE MODULE'S DEVICE. Assigning a plain CPU
+        # tensor to a registered buffer REPLACES it on the CPU, so after
+        # .cuda() the seat module's parameters are on the GPU and its
+        # buffer is on the CPU. DataParallel then refuses:
+        #   RuntimeError: module must have its parameters and buffers on
+        #   device cuda:0 (device_ids[0]) but found one of them on
+        #   device: cpu
+        # That killed ARM 4 on its first run.
+        self.digit_mask = m.to(self.seats.weight.device)
 
     def _digit_lookup(self, ids):
         dm = self.digit_mask.to(ids.device)

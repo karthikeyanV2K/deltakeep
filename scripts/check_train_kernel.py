@@ -166,6 +166,40 @@ def check_code(path: Path) -> dict:
         R["exec_trace"] = traceback.format_exc()[-800:]
         R["gates"]["K5_definitions_present"] = False
 
+    # ---- K9: EVERY parameter and buffer on ONE device ------------------
+    # DataParallel refuses to run a module whose parameters and buffers
+    # are on different devices:
+    #   RuntimeError: module must have its parameters and buffers on
+    #   device cuda:0 (device_ids[0]) but found one of them on device: cpu
+    # The seat module's digit_mask is a REGISTERED BUFFER, and assigning
+    # a plain CPU tensor to it replaces it on the CPU - so after .cuda()
+    # the seat module has GPU parameters and a CPU buffer. That killed
+    # ARM 4 on its first run.
+    #
+    # So the gate does what the kernel does: build the model, move it to
+    # the device, set the digit ids, and check every parameter AND buffer.
+    try:
+        import torch as _t
+        dev = "cuda" if _t.cuda.is_available() else "cpu"
+        seat_cls = mod.__dict__.get("SeatAddress")
+        model_cls = mod.__dict__.get("DeltaKeepHybrid")
+        if model_cls and seat_cls:
+            m2 = model_cls(seat=True).to(dev)
+            s = m2.seat
+            s.set_digit_ids(list(range(16, 26)), vocab_size=32000)
+            devs = set()
+            for name, t in list(m2.named_parameters()) + list(
+                    m2.named_buffers()):
+                devs.add((name, str(t.device)))
+            bad = [(n, d) for n, d in devs if not d.startswith(dev)]
+            R["gates"]["K9_all_on_one_device"] = not bad
+            R["device_mismatches"] = bad[:6]
+            if not bad:
+                R["device_check"] = f"all {len(devs)} tensors on {dev}"
+    except Exception as e:
+        R["gates"]["K9_all_on_one_device"] = False
+        R["K9_error"] = f"{type(e).__name__}: {e}"
+
     R["PASS"] = all(R["gates"].values())
     return R
 
