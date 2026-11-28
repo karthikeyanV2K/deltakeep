@@ -67,12 +67,26 @@ ACCOUNT_OWNER = {
 }
 
 
-def kag(alias: str, args: list[str], permission: bool = False) -> tuple[int, str]:
+def kag(alias: str, args: list[str], permission: bool = False,
+        cwd: str | None = None) -> tuple[int, str]:
     cmd = [sys.executable, str(ROOT / "scripts" / "kag.py"), alias, *args]
     if permission:
         cmd.append("--i-have-permission")
+    # THE WORKING DIRECTORY IS A PARAMETER, NOT A CONSTANT.
+    #
+    # `kaggle datasets metadata <slug>` DOWNLOADS `dataset-metadata.json`
+    # into the CURRENT DIRECTORY and prints no metadata. With a fixed
+    # cwd=ROOT, that file landed in the repository root, and every caller
+    # that chdir'd to a temp directory to read it found NOTHING - so
+    # `pipeline_runner.dataset_is_private` ALWAYS returned None, the
+    # privacy check NEVER FIRED, and the runner printed "public" for
+    # datasets that were private. (Defect 13.)
+    #
+    # A caller that wants a file downloaded somewhere else must be able to
+    # say so.
     p = subprocess.run(cmd, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", cwd=str(ROOT))
+                       encoding="utf-8", errors="replace",
+                       cwd=str(cwd) if cwd else str(ROOT))
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 

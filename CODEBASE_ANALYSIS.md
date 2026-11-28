@@ -34,6 +34,14 @@ target**, and the cause turned out to be a *budget* bug rather than a data bug:
 |---|---|---|---|
 | **8** | The **per-source token budgets were independent**, so a source that ran out of data left its budget **unspent and lost**. The yield was therefore **not monotonic in the target**: a **180M** target produced **12.42M** tokens, and a **11.5M** target produced only **7.26M** — *less*. OpenHermes was cut off at its 45% share (5.2M tok) although its dataset has a million rows | The `instructions` corpus could never reach its target, so the runner sat at **4/6** forever. The target was ALSO measured in the wrong unit: the collection counted **raw** tokens while the shards held **written** ones, a **12%** over-estimate (`fit_pair` trims an over-long pair's prompt and drops a pair whose completion cannot fit) | **FIXED** ✅ — the unspent budget is **redistributed** to the sources that still have data, and the budget is counted in **written** tokens via the real `fit_pair` |
 
+**And one more, found on 2026-11-29 late evening** — the corpus datasets were
+**never public**, and every gate that said they were public was reading a string the
+server never reads:
+
+| # | Finding | Blast radius | Status |
+|---|---|---|---|
+| **13** | **The privacy of a dataset is decided by a CLI FLAG, not by the metadata file.** Measured in the CLI's own source (`kaggle_api_extended.py` 2.2.5): `dataset_create_new()` sets `request.is_private = not public` — the `--public` **flag** — and **never reads** the `isPrivate` key in `dataset-metadata.json`; and `dataset_create_version()` builds a request body with `version_notes, subtitle, description, files, category_ids, delete_old_versions` and **no privacy field at all**. So `"isPrivate": False` in the metadata file is **decorative**, and *no number of `datasets version` uploads can ever flip an existing dataset* | Every corpus dataset was **PRIVATE** while the runner's log printed "public" for all six — and `check_v3_kernel_gate.py` **G9 passed**, because G9 checked that decorative string. The check that should have caught it could not fire at all: `dataset_is_private()` read `dataset-metadata.json` from a temp directory while `kag()` ran every command with `cwd=ROOT`, so the file was never there and the function **always** returned `None` | **FIXED** ✅ — all six datasets flipped to PUBLIC through `update_dataset_metadata` (read-back verified on two independent paths); `kag()` takes a `cwd`; the gate **refuses to pass on an unknown**; G9 checks the `--public` flag; a 1-byte private probe proves the gate can fail |
+
 Again the same lesson: **a gate that reports success while the thing it guards is wrong
 is worse than no gate.** The digit-atom gate flagged non-digits (too strict); the upload
 gate reported success without uploading (too lax); the corpus gate could not open its
@@ -51,6 +59,21 @@ side of the build and 11.5M *written* tokens on the other, and the two differ by
 The result was a target that could never be reached — and the symptom was filed as
 "the source is too small", which was **false**. The source was large enough; the
 accounting was wrong.
+
+And a fourth, from finding 13: **a field you write is not a field the server reads.**
+Three times now, in three different places — the kernel's `id` (Kaggle derives the slug
+from the *title*), the `isPrivate` key (Kaggle reads the *flag*), and the SDK's own
+`to_dict()` (it **drops** a field whose value equals its default, so a request to
+make a dataset public omitted the field that says so). The general rule:
+
+> **Before you write a value into a request and trust it, find the line of code that
+> reads it. If you cannot name that line, you have written a wish, not a setting.**
+
+And a fifth, also from finding 13: **a check that can only ever return "unknown" is
+not a check.** `dataset_is_private()` returned `None` on every single call, for
+months, and the code that consumed it tested `if priv is True` — so the branch was
+unreachable. The fix is not only to correct the read; it is to **make the unknown
+case a failure**, so that a broken reader cannot masquerade as a passing one.
 
 ---
 

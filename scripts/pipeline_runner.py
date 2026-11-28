@@ -181,19 +181,40 @@ def dataset_files(source: str) -> list[dict]:
 
 
 def dataset_is_private(source: str) -> bool | None:
+    """Whether the dataset is private. None when it cannot be determined.
+
+    `kaggle datasets metadata <slug>` DOWNLOADS `dataset-metadata.json`
+    into the current directory and prints no metadata - so it is run with
+    the working directory set to a temp directory, and the file is read
+    from there.
+
+    **THIS FUNCTION USED TO ALWAYS RETURN None.** MEASURED: `kag()` ran
+    every command with `cwd=ROOT`, so the metadata file landed in the
+    repository root while this function looked for it in the temp
+    directory - so `p.exists()` was always False. The privacy check
+    `if priv is True` therefore NEVER FIRED, and the success message
+    hardcoded the word "public" for six datasets that were all PRIVATE.
+    That is defect 13: a gate that reports success while the thing it
+    guards is wrong.
+
+    **A PUBLIC DATASET HAS NO `isPrivate` KEY.** MEASURED: a private
+    dataset's metadata contains `"isPrivate": true`; a public one's omits
+    the key entirely. So an absent key means PUBLIC.
+    """
     with tempfile.TemporaryDirectory() as td:
-        cwd = os.getcwd()
+        rc, _ = kag(ALIAS, ["datasets", "metadata", dslug(source)], cwd=td)
+        p = Path(td) / "dataset-metadata.json"
+        if rc != 0 or not p.exists():
+            return None
         try:
-            os.chdir(td)
-            rc, _ = kag(ALIAS, ["datasets", "metadata", dslug(source)])
-            p = Path(td) / "dataset-metadata.json"
-            if rc != 0 or not p.exists():
-                return None
             j = json.loads(p.read_text(encoding="utf-8"))
-            v = (j.get("info") or {}).get("isPrivate")
-            return bool(v) if v is not None else None
-        finally:
-            os.chdir(cwd)
+        except Exception:
+            return None
+        info = j.get("info") or {}
+        if "isPrivate" not in info:
+            return False        # no key -> public
+        v = info["isPrivate"]
+        return bool(v) if v is not None else None
 
 
 def dataset_meta(source: str) -> dict | None:
@@ -219,8 +240,15 @@ def verify_dataset(source: str, target: int) -> tuple[bool, str]:
 
     priv = dataset_is_private(source)
     if priv is True:
-        return False, "dataset is still PRIVATE (arms on other accounts "\
-                     "cannot attach it)"
+        return False, ("dataset is still PRIVATE - another account's "
+                       "private dataset is SILENTLY DROPPED from a "
+                       "kernel's dataset_sources, so an arm on acc1/acc3/"
+                       "acc4 would attach none of it")
+    if priv is None:
+        return False, ("could not determine the dataset's visibility - the "
+                       "privacy check REFUSES to pass on an unknown, because "
+                       "an unmeasured dataset was reported as public for "
+                       "days (defect 13)")
 
     shards = {f["name"]: int(f.get("size", 0)) for f in files
               if f["name"].endswith("_u16.bin")}
@@ -265,7 +293,7 @@ def verify_dataset(source: str, target: int) -> tuple[bool, str]:
                        f"{target:,}")
 
     return True, (f"OK  {got:,} tokens on Kaggle, meta claims {claimed:,}, "
-                  f"public, digit_atom, no leak ({probes} probes)")
+                  f"MEASURED PUBLIC, digit_atom, no leak ({probes} probes)")
 
 
 def ensure_arm_pushed(arm: str) -> bool:

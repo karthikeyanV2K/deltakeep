@@ -12,6 +12,10 @@ Python: `python` (3.14, has `tokenizers` 0.22.1). Use `py -3.13` only if a scrip
 
 **TWELVE** defects were found and fixed locally. All are proven by gates that pass.
 
+> **A THIRTEENTH was found on 2026-11-29 late evening — DEFECT 13, "the corpus
+> datasets were never public" — and it is written up at the end of this file.
+> Read that section before you trust anything that says "public".**
+
 | # | defect | evidence | fix | gate |
 |---|---|---|---|---|
 | 1 | the digit-atom gate flagged **non-digits** | Kaggle log: `DIGIT-ATOM VERIFY FAILED: 4 tokens contain 2+ digits (e.g. ['¹æ³ķ', 'æĸ¹æ³ķ', 'å¹³', '²Ð¾Ð¹'])` — every glyph is a ByteLevel rendering of a UTF-8 **continuation byte**, not a digit in the text. `str.isdigit()` counts Unicode `No` (superscripts ¹²³); the splitter `Split(Regex(r"\d"))` only isolates `Nd` | count **ASCII digits only** in `data/build_v3.py` + `data/tokenizer_digit.py`. The splitter is correct and was NOT touched | `scripts/test_digit_atom_gate.py` → `DIGIT-ATOM GATE TEST PASS` |
@@ -222,10 +226,9 @@ Full detail and the exact evidence are in `runs/agent_log.md`, in
   token accounting had forgotten the `+1` for the EOS. The fix was in the test, not
   in the loader.
 
-### The pattern behind all twelve
-
+### The pattern behind all thirteen
 **A gate that reports success while the thing it guards is wrong is worse than no
-gate.** Defects 1, 5, 6, 7, 8, 9, 11 and 12 are all that failure in a different
+gate.** Defects 1, 5, 6, 7, 8, 9, 11, 12 and 13 are all that failure in a different
 costume. Every gate in this project must be checked against the **artefact**, never
 against the report — and a gate that cannot be shown to FAIL is not a gate.
 
@@ -242,6 +245,97 @@ source is too small", which was **false** — the source was large enough and th
 accounting was wrong. **Before concluding that a source is too small, measure what it
 actually yields, and check that the number is monotonic in the target.** A yield that
 *falls* when the target falls is an accounting bug, not a data limit.
+
+### Defect 13 — the corpus datasets were NEVER public, and the gate that said they
+### were could not fire 🔴 FIXED
+
+**The symptom.** The runner's log printed `public` for all six corpus datasets, and
+`check_v3_kernel_gate.py` **G9 passed**. Both were wrong: every corpus dataset was
+**PRIVATE**.
+
+**The root cause, measured in the CLI's own source** (`kaggle_api_extended.py` 2.2.5,
+installed at `C:\Users\karth\AppData\Roaming\Python\Python314\site-packages\kaggle`):
+
+```python
+def dataset_create_new(self, folder, public: bool = False, ...):
+    ...
+    request.is_private = not public          # <-- the FLAG, not the file
+
+def dataset_create_version(self, folder, version_notes, ...):
+    ...
+    body = ApiCreateDatasetVersionRequestBody()
+    body.version_notes = version_notes
+    body.subtitle = subtitle
+    body.description = description
+    body.files = []
+    body.category_ids = keywords
+    body.delete_old_versions = delete_old_versions
+    # <-- NO is_private. A VERSION CANNOT CHANGE VISIBILITY.
+```
+
+So, for **datasets**:
+
+- the privacy comes from the `--public` **flag** on `datasets create`
+  (default: **private**), and the `isPrivate` key in `dataset-metadata.json` is
+  **NEVER READ**;
+- `datasets version` has **no** privacy field at all, so **no number of re-uploads
+  can ever flip an existing dataset**.
+
+**Why G9 passed anyway.** G9 checked that the string `"isPrivate": False` appeared in
+the kernel source. That string is in the metadata file the CLI ignores. G9 was
+checking a wish.
+
+**Why the runner's own privacy check never fired either.** `dataset_is_private()` read
+`dataset-metadata.json` from a temp directory, but `kag()` ran every command with
+`cwd=ROOT`, so the file was downloaded into the **repository root** and was never in
+the temp directory. The function therefore **always** returned `None`, the consuming
+check was `if priv is True`, and `None is not True` — so the branch was
+**unreachable**. The success message then hardcoded the word "public".
+
+**The fix, in three parts:**
+
+1. `scripts/set_dataset_visibility.py` (new) flips a dataset's visibility through
+   `update_dataset_metadata` — the same endpoint the web UI's Settings → Visibility
+   uses. It is **read-only by default**, and it **verifies every write by reading the
+   metadata back on two independent paths** (the API and the CLI). All six corpus
+   datasets are now **PUBLIC**, verified on both.
+2. `push_v3_kernels.kag()` takes a `cwd`, and `pipeline_runner.dataset_is_private()`
+   uses it, so the metadata file is downloaded where the reader looks for it. The gate
+   now **REFUSES TO PASS ON AN UNKNOWN**: an unmeasured visibility is a failure, not a
+   pass. The success message reports **MEASURED PUBLIC**, not a hardcoded word.
+3. The corpus kernel now passes **`--public`** on `datasets create` — the flag the CLI
+   actually reads — and G9 checks for that flag instead of the decorative string.
+
+**The proof:** `runs/_validate_privacy_gate.py` — T1 the two read paths agree; T2 a
+non-existent dataset is refused; T3 the OLD code path is reproduced and shown to
+return `None` on a real dataset; T4 a **1-byte PRIVATE probe dataset** is created and
+the gate is required to FAIL with "still PRIVATE", then the probe is deleted; T5 all
+six real datasets are measured PUBLIC on both paths. **PASS.**
+
+**Two things worth knowing:**
+
+- **A public dataset can NOT be changed back to private.** MEASURED: the API answers
+  *"A public dataset can NOT be changed to private"*. The visibility change is a
+  **one-way door** — make it public deliberately.
+- **A public dataset's metadata has NO `isPrivate` key at all.** A private one's
+  contains `"isPrivate": true`. Reading the absent key as "unknown" makes a
+  *successful* flip look like a failure.
+
+**The lesson, and it is the fourth kind of lesson this project has produced:**
+
+> **A field you write is not a field the server reads.** Three times now: the
+> kernel's `id` (Kaggle derives the slug from the *title*), the `isPrivate` key
+> (Kaggle reads the *flag*), and the SDK's own `to_dict()` (it **drops** a field
+> whose value equals its default — so a request to make a dataset public omitted
+> the field that says so).
+>
+> **Before you write a value into a request and trust it, find the line of code
+> that reads it. If you cannot name that line, you have written a wish, not a
+> setting.**
+>
+> And: **a check that can only ever return "unknown" is not a check.** Make the
+> unknown case a FAILURE, so that a broken reader cannot masquerade as a passing
+> one.
 
 ## 3. IF THE RUNNER IS NOT ENOUGH — manual equivalents
 

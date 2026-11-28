@@ -1992,6 +1992,34 @@ def main(*_a, **_k):
         _attempts.append(["kaggle", "datasets", "version", "-p", str(stage),
                           "-r", "zip", "-m", _msg])
     else:
+        # `--public` IS THE FLAG THE CLI ACTUALLY READS.
+        #
+        # DEFECT 13 (2026-11-29): the dataset-metadata.json above says
+        # `"isPrivate": False`, and the gate G9 checked that string - but
+        # MEASURED IN THE CLI'S OWN SOURCE (kaggle_api_extended.py 2.2.5):
+        #
+        #     def dataset_create_new(self, folder, public: bool = False, ...):
+        #         request.is_private = not public      # the FLAG, not the file
+        #
+        #     def dataset_create_version(self, folder, version_notes, ...):
+        #         body = ApiCreateDatasetVersionRequestBody()
+        #         body.version_notes = ...; body.subtitle = ...
+        #         body.description = ...; body.files = []
+        #         body.category_ids = ...; body.delete_old_versions = ...
+        #         # <-- NO is_private. A VERSION CANNOT CHANGE VISIBILITY.
+        #
+        # So for DATASETS the `isPrivate` key in dataset-metadata.json is
+        # DECORATIVE: the privacy comes from the `--public` flag on
+        # `datasets create` (default PRIVATE), and no number of
+        # `datasets version` uploads can ever flip it. All six corpus
+        # datasets were PRIVATE until they were flipped through the API.
+        #
+        # The metadata key is kept because it documents the intent, but
+        # the FLAG is what makes it true.
+        _attempts.append(["kaggle", "datasets", "create", "-p", str(stage),
+                          "-r", "zip", "--dir-mode", "zip", "--public"])
+        _attempts.append(["kaggle", "datasets", "create", "-p", str(stage),
+                          "-r", "zip", "--public"])
         _attempts.append(["kaggle", "datasets", "create", "-p", str(stage),
                           "-r", "zip", "--dir-mode", "zip"])
         _attempts.append(["kaggle", "datasets", "create", "-p", str(stage),

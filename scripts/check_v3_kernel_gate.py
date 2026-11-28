@@ -99,8 +99,30 @@ def main() -> None:
           "_stage_group" in code and "w.write(chunk)" in code)
 
     print("G9  the dataset is PUBLIC (cross-account attachment)")
-    check('dataset metadata is public', '"isPrivate": False' in src)
-    check("the old private flag is gone", '"isPrivate": True' not in src)
+    # G9 USED TO CHECK A DECORATIVE STRING.
+    #
+    # It asserted `"isPrivate": False` appeared in the kernel source. That
+    # string is in `dataset-metadata.json`, and MEASURED IN THE CLI'S OWN
+    # SOURCE (kaggle_api_extended.py 2.2.5):
+    #
+    #     def dataset_create_new(self, folder, public: bool = False, ...):
+    #         request.is_private = not public      # the FLAG, not the file
+    #
+    #     def dataset_create_version(...):
+    #         body = ApiCreateDatasetVersionRequestBody()
+    #         ...                                 # NO is_private field
+    #
+    # So the CLI NEVER READS `isPrivate` for datasets, and a version
+    # upload can never change visibility. G9 passed while all six corpus
+    # datasets were PRIVATE - defect 13, the same shape as every other
+    # finding in this project: a gate that reports success while the
+    # thing it guards is wrong.
+    #
+    # G9 NOW CHECKS THE FLAG THE CLI ACTUALLY READS.
+    check("the create command passes --public (the flag the CLI reads)",
+          '"--public"' in code)
+    check("the metadata still declares the intent",
+          '"isPrivate": False' in src)
 
     print("G10 the upload can replace an EXISTING dataset")
     check("datasets version is attempted", '"datasets", "version"' in code)
