@@ -58,3 +58,18 @@ venv/
 # the stray logs from the parked projects
 parked/**/*.log
 parked/**/check.log
+
+# ---------------------------------------------------------------- private ----
+# The identifier -> pseudonym map and the live Kaggle token list used by
+# scripts/redact_private_identities.py. It is PRIVATE and must never be
+# committed: the public script must not ship the key to what it hides, and
+# shipping a live credential in the repository would defeat the point.
+_private/
+
+# ---------------------------------------------------------------- parked ----
+# An ARCHIVE of three earlier, CLOSED projects (AFOT-Ai, dfvm, pre-bit).
+# It is not part of deltakeep. It contained LIVE Kaggle API tokens - two of
+# them belonging to other people's accounts - and private material, and it is
+# 17 MB of history that does not belong in the public repository. It stays on
+# this machine; the copy outside the repository is the backup.
+parked/
