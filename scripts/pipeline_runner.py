@@ -368,6 +368,32 @@ def cycle() -> str:
             ok += bool(good)
             if not good and source not in REPUSHED \
                     and REPUSH_COUNT.get(source, 0) < MAX_REPUSH:
+                # AN UNMEASURABLE GATE IS NOT A BROKEN DATASET.
+                #
+                # The privacy check now REFUSES to pass on an unknown
+                # visibility - which is right, because for days a broken
+                # reader reported "public" for private datasets. But a
+                # transient network failure produces the same "unknown",
+                # and re-pushing on it would trigger an 8-HOUR CPU
+                # rebuild of a dataset that is perfectly good.
+                #
+                # MEASURED (2026-11-29 03:43 and 03:46): a transient
+                # "meta.json not downloadable from the dataset" made the
+                # runner re-push the instructions kernel as version 23 -
+                # a full corpus rebuild - for a dataset that was already
+                # good. And the log line that reported it raised
+                # KeyError, because it read REPUSH_COUNT[source] instead
+                # of REPUSH_COUNT.get(source, 0), which crashed the whole
+                # cycle.
+                #
+                # So: if the ONLY reason the check failed is that it could
+                # not MEASURE something, WAIT and read again. Re-push only
+                # for a verdict that says the DATA is wrong.
+                if ("visibility" in why or "not visible yet" in why
+                        or "not downloadable" in why):
+                    log(f"  {source}: could not MEASURE it "
+                        f"({why}) - not re-pushing, will read again")
+                    continue
                 # The kernel finished but the dataset it produced is STALE
                 # or short. `kaggle datasets create` on an existing slug
                 # returns rc=0 and does NOTHING, and `datasets version`
@@ -376,7 +402,7 @@ def cycle() -> str:
                 # Re-push the fixed kernel, which now uses `version` and
                 # POLLS until the uploaded size matches the staged size.
                 log(f"  {source}: verification failed "
-                    f"(attempt {REPUSH_COUNT[source] + 1}/{MAX_REPUSH}) -> "
+                    f"(attempt {REPUSH_COUNT.get(source, 0) + 1}/{MAX_REPUSH}) -> "
                     f"re-pushing the fixed kernel")
                 res = push_corpus(source, target)
                 # a DEFERRED push (Kaggle's 5-session limit) must be retried
@@ -395,8 +421,27 @@ def cycle() -> str:
         owner = ACCOUNT_OWNER[alias]
         slug = f"dk-{arm}"
         rc, out = kag(ALIAS, ["kernels", "status", f"{owner}/{slug}"])
+        # AN ARM THAT IS ALREADY IN FLIGHT MUST BE LEFT ALONE.
+        #
+        # The old code only skipped a COMPLETE arm, so a RUNNING or QUEUED
+        # arm was PUSHED AGAIN every cycle. `kaggle kernels push` on an
+        # existing kernel creates a NEW VERSION and runs it - so this
+        # would have RESTARTED a training run that was already under way,
+        # throwing away its GPU-hours, or (when the 2-session GPU limit
+        # was full) simply logged "Maximum batch GPU session count of 2
+        # reached" over and over, which is what was observed on
+        # 2026-11-29.
+        #
+        # MEASURED at the time: `pretrain-s13` COMPLETE,
+        # `pretrain-s7331` RUNNING, and the runner trying to push BOTH
+        # again every 90 seconds.
         if rc == 0 and "KernelWorkerStatus.COMPLETE" in (out or ""):
             log(f"  {arm}: already COMPLETE")
+            continue
+        if rc == 0 and ("KernelWorkerStatus.RUNNING" in (out or "")
+                        or "KernelWorkerStatus.QUEUED" in (out or "")
+                        or "KernelWorkerStatus.INITIALIZING" in (out or "")):
+            log(f"  {arm}: already in flight - not pushing again")
             continue
         ensure_arm_pushed(arm)
 
@@ -414,6 +459,11 @@ def cycle() -> str:
     if rc == 0 and "KernelWorkerStatus.COMPLETE" in (out or ""):
         log("  dk-sft: already COMPLETE")
         return "sft_complete"
+    if rc == 0 and ("KernelWorkerStatus.RUNNING" in (out or "")
+                    or "KernelWorkerStatus.QUEUED" in (out or "")
+                    or "KernelWorkerStatus.INITIALIZING" in (out or "")):
+        log("  dk-sft: already in flight - not pushing again")
+        return "sft_running"
     if rc != 0 or "KernelWorkerStatus.COMPLETE" not in (out or ""):
         ensure_arm_pushed("sft")
     return "sft_pushed"
