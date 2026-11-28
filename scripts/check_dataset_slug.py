@@ -41,9 +41,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 KERNELS = {
     "fineweb": ("main", "karthikeyanv2k", "corpus-v3-fineweb"),
-    "python": ("acc1", "family-acc1", "corpus-v3-python"),
-    "wikipedia": ("acc3", "family-acc3", "corpus-v3-wikipedia"),
-    "stories": ("acc4", "family-acc4", "corpus-v3-stories"),
+    "python": ("main", "karthikeyanv2k", "corpus-v3-python"),
+    "wikipedia": ("main", "karthikeyanv2k", "corpus-v3-wikipedia"),
+    "stories": ("main", "karthikeyanv2k", "corpus-v3-stories"),
     "drills": ("main", "karthikeyanv2k", "corpus-v3-drills"),
     "instructions": ("main", "karthikeyanv2k", "corpus-v3-instructions"),
 }

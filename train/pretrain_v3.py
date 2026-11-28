@@ -92,7 +92,7 @@ def run_gates(corpus_dir: Path, seat: bool, tokenizer_path: Path) -> bool:
         offenders = []
         for t in tok.get_vocab():
             plain = t.replace("\u0120", " ").replace("\u010a", "\n")
-            if sum(1 for c in plain if c.isdigit()) >= 2:
+            if sum(1 for c in plain if c in "0123456789") >= 2:
                 offenders.append(t)
         g = len(offenders) == 0
         log(f"  G0d digit-atom: {'PASS' if g else 'FAIL'} "

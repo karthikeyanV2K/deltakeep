@@ -61,20 +61,31 @@ ROOT = HERE.parent
 # notebook: Kaggle refuses with "The requested title ... is already in
 # use by a notebook". The corpus KERNELS are "<owner>/corpus-v3-<src>",
 # so the DATASETS are "<owner>/corpus-v3-<src>-data".
+#
+# ALL SIX NOW LIVE ON `main` (2026-11-28). The corpora were rebuilt there
+# after the digit-atom gate bug, and they are PUBLIC, so every account can
+# attach them. Before, the private cross-account datasets were silently
+# dropped and the arms trained on 3/6, 0/6 and 1/6 of the corpus.
 CORPUS_DATASETS = {
     "fineweb": "karthikeyanv2k/corpus-v3-fineweb-data",
-    "python": "family-acc1/corpus-v3-python-data",
-    "wikipedia": "family-acc3/corpus-v3-wikipedia-data",
-    "stories": "family-acc4/corpus-v3-stories-data",
+    "python": "karthikeyanv2k/corpus-v3-python-data",
+    "wikipedia": "karthikeyanv2k/corpus-v3-wikipedia-data",
+    "stories": "karthikeyanv2k/corpus-v3-stories-data",
     "drills": "karthikeyanv2k/corpus-v3-drills-data",
     "instructions": "karthikeyanv2k/corpus-v3-instructions-data",
 }
 
 # (alias, arm_name, mode, seed, seat)
+#
+# ALL THREE PRETRAIN ARMS NOW RUN ON `main`, so the comparison needs no
+# permission from a family account. The experiment is unchanged: same seeds,
+# same data, same code. Re-running the arms is REQUIRED, not optional - the
+# previous ARM 1 saw 3/6 corpora, ARM 2 saw 0/6 and ARM 4 saw 1/6, so they
+# were not comparable.
 ARMS = [
     ("main", "pretrain-s13", "pretrain", 13, False),
-    ("acc1", "pretrain-s7331", "pretrain", 7331, False),
-    ("acc4", "pretrain-seat", "pretrain", 4242, True),
+    ("main", "pretrain-s7331", "pretrain", 7331, False),
+    ("main", "pretrain-seat", "pretrain", 4242, True),
 ]
 
 PRETRAIN_KERNEL = '''"""Kaggle kernel - ARM __ARM__: 96M pretrain on corpus v3.
@@ -379,7 +390,10 @@ tok = Tokenizer.from_file(str(tok_path))
 offenders = []
 for t in tok.get_vocab():
     plain = t.replace("\\u0120", " ").replace("\\u010a", "\\n")
-    if sum(1 for c in plain if c.isdigit()) >= 2:
+    # ASCII digits only: str.isdigit() also matches Unicode No chars, whose
+    # ByteLevel glyphs are UTF-8 continuation bytes - the false positive that
+    # killed the corpus builds and would make G0d REJECT a correct tokenizer
+    if sum(1 for c in plain if c in "0123456789") >= 2:
         offenders.append(t)
 if offenders:
     raise SystemExit(f"G0d FAILED: {len(offenders)} tokens have 2+ digits")
@@ -529,12 +543,70 @@ if step > 0:
     _tokfile = Path("/root/.kaggle/access_token")
     if _tokfile.exists():
         os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
-    r = subprocess.run([sys.executable, "-m", "kaggle", "datasets", "create",
-                        "-p", str(stage), "-r", "zip", "--dir-mode", "zip"],
-                       capture_output=True, text=True)
-    log(f"DATASET_CREATE (checkpoint) rc {r.returncode}")
+    #
+    # UPLOAD THE CHECKPOINT - AND THEN PROVE IT LANDED.
+    #
+    # `kaggle datasets create` on an EXISTING slug returns rc=0 and does
+    # NOTHING. It does not error, it does not update, it does not warn.
+    # The old code logged `DATASET_CREATE (checkpoint) rc 0` and moved on,
+    # so a re-run of ARM 1 could leave the OLD checkpoint on Kaggle while
+    # the log said everything was fine - and ARM 3 (the SFT) attaches this
+    # dataset BY SLUG, so it would have trained on the PREVIOUS model
+    # without a single error message.
+    #
+    # `datasets version` returns rc=0 immediately while the upload is still
+    # running, so the check has to POLL until the uploaded size matches the
+    # staged size.
+    _slug = "__CKPT_SLUG__"
+    _want = (stage / "latest.pt").stat().st_size
+    _exists = subprocess.run(
+        [sys.executable, "-m", "kaggle", "datasets", "list", "-m", "-v",
+         "--page-size", "100"], capture_output=True, text=True)
+    if _slug in (_exists.stdout or ""):
+        log("  checkpoint dataset exists -> using `datasets version`")
+        r = subprocess.run([sys.executable, "-m", "kaggle", "datasets",
+                            "version", "-p", str(stage), "-r", "zip",
+                            "--dir-mode", "zip"],
+                           capture_output=True, text=True)
+    else:
+        r = subprocess.run([sys.executable, "-m", "kaggle", "datasets",
+                            "create", "-p", str(stage), "-r", "zip",
+                            "--dir-mode", "zip"],
+                           capture_output=True, text=True)
+    log(f"DATASET_UPLOAD (checkpoint) rc {r.returncode}")
     print((r.stdout or "")[-1200:], flush=True)
     print((r.stderr or "")[-1200:], flush=True)
+
+    _got = -1
+    _deadline = time.time() + 900
+    _last = -1
+    while time.time() < _deadline:
+        try:
+            r2 = subprocess.run([sys.executable, "-m", "kaggle", "datasets",
+                                 "files", _slug, "--format", "json"],
+                                capture_output=True, text=True)
+            _j = (r2.stdout or "")
+            _i0 = _j.find("[")
+            if _i0 >= 0:
+                for _f in json.JSONDecoder().raw_decode(_j[_i0:])[0] or []:
+                    if _f.get("name") == "latest.pt":
+                        _got = int(_f.get("size", 0))
+        except Exception as e:
+            print(f"  checkpoint upload verification error: {e}", flush=True)
+        if _got == _want:
+            break
+        if _got != _last:
+            print(f"  ... checkpoint dataset has {_got} B, staged {_want} B - "
+                  f"waiting for the upload", flush=True)
+            _last = _got
+        time.sleep(20)
+    print(f"CKPT_UPLOAD_VERIFY staged={_want} on_kaggle={_got}", flush=True)
+    if _want and _got != _want:
+        raise SystemExit(
+            "CKPT_UPLOAD_VERIFY FAILED - the checkpoint dataset on Kaggle does "
+            f"not contain the checkpoint this arm produced (staged {_want} B, "
+            f"on Kaggle {_got} B). ARM 3 would train on a STALE checkpoint.")
+    print("CKPT_UPLOAD_VERIFY OK", flush=True)
 '''
 
 
@@ -593,6 +665,10 @@ def main() -> None:
     ap.add_argument("--arm", default="")
     ap.add_argument("--push", action="store_true")
     ap.add_argument("--tokens", type=int, default=178_416_000)
+    ap.add_argument("--i-have-permission", action="store_true",
+                    help="the family account owners have agreed to writes "
+                         "on their accounts (needed only if an arm is "
+                         "assigned to acc1/acc3/acc4)")
     a = ap.parse_args()
 
     sys.path.insert(0, str(HERE))
@@ -647,8 +723,14 @@ def main() -> None:
             print(f"  (the corpus kernels are still running - push later)")
             continue
         if a.push:
+            # Writes to a FAMILY account need that owner's consent. The
+            # flag used to be hardcoded True, which would have pushed to
+            # acc1/acc3/acc4 without asking. All arms are on `main` now
+            # (2026-11-28), so this is False in practice - but the gate
+            # stays, in case an arm is moved back.
+            _perm = (alias != "main") and a.i_have_permission
             rc, out = kag(alias, ["kernels", "push", "-p", str(out_dir)],
-                          permission=True)
+                          permission=_perm)
             ok = "successfully pushed" in out.lower()
             print(f"  {'PUSHED' if ok else 'FAILED'}")
 

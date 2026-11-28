@@ -95,7 +95,8 @@ def iter_dataset(max_docs: int | None = None,
                  want_tokens: int | None = None,
                  tok=None,
                  source_shares: dict | None = None,
-                 min_code_frac: float = 0.0) -> Iterator[tuple[str, str, str]]:
+                 min_code_frac: float = 0.0,
+                 cost=None) -> Iterator[tuple[str, str, str]]:
     """Yield (prompt, completion, source_name).
 
     Uses ALL THREE real sources with PER-SOURCE TOKEN BUDGETS, so a huge
@@ -107,8 +108,53 @@ def iter_dataset(max_docs: int | None = None,
     like code — this is what makes the mix code-heavy rather than merely
     large.
 
+    `cost` is an OPTIONAL callable `txt -> int`: the number of tokens the
+    pair will ACTUALLY contribute to the shards. The builder passes the
+    real `fit_pair`, so the budget is counted in WRITTEN tokens rather than
+    in RAW tokens. This matters because `fit_pair` trims an over-long
+    pair's PROMPT to fit the 1024-token window and DROPS a pair whose
+    completion alone cannot fit. MEASURED on the real build of 2026-11-28:
+    the raw-token estimate was 7,255,471 and the shards held 6,403,366 -
+    a 12% over-estimate, which made the target unreachable by construction.
+    Counting what is actually written makes the target mean the same thing
+    on both sides of the build.
+
     If no real source is reachable, falls back to the deterministic
     generator so a build NEVER ships without instruction data.
+
+    ---------------------------------------------------------------------------
+    THE BUG THIS FUNCTION USED TO HAVE - AND WHY THE FIX IS NOT OPTIONAL
+    ---------------------------------------------------------------------------
+    The per-source budgets were `share * want_tokens`, INDEPENDENT of each
+    other, and a source that ran out of data simply moved on. The leftover
+    budget was LOST. The consequence was that the YIELD WAS NOT MONOTONIC IN
+    THE TARGET, which is absurd:
+
+        want_tokens = 180,000,000  ->  yielded 12,420,034
+        want_tokens =  11,500,000  ->  yielded  7,255,471   <-- SMALLER
+
+    MEASURED on the real Kaggle build of 2026-11-28 (target 11,500,000):
+
+        instruction pairs: 25,713
+          no_robots  1,008 pairs  ~0.3M tok   (budget 1.725M - DATA EXHAUSTED)
+          openhermes 9,271 pairs ~5.2M tok   (budget 5.175M - BUDGET REACHED)
+          codealpaca 15,434 pairs ~1.8M tok   (budget 4.600M - DATA EXHAUSTED)
+                                    -------
+                                    7,255,471 estimated, 6,403,366 actually written
+
+    Two sources had more to give and were cut off: openhermes was stopped by
+    its 45% budget at 5.2M tokens even though its dataset has a million rows,
+    and the 4.6M that codealpaca could not supply went nowhere.
+
+    THE FIX: after the nominal pass, the UNFILLED budget is REDISTRIBUTED to
+    the sources that still have data, weighted by the same shares, in
+    successive rounds until the target is met or no source can yield more.
+    A redistributed pass RE-OPENS the source and RESUMES after the rows the
+    previous pass consumed, so no pair is emitted twice.
+
+    The result is that the yield is `min(target, what the sources can
+    actually supply)` - monotonic, and independent of how the target is
+    split between the sources.
     """
     shares = dict(source_shares or SOURCE_SHARES)
     got = 0
@@ -135,9 +181,13 @@ def iter_dataset(max_docs: int | None = None,
     # cut short and the mix would shift again.
     #
     # The caps are still finite (that was the OOM fix) - they are just
-    # sized to the actual target.
-    MAX_SCAN_ROWS = 200_000
-    MAX_TOTAL_SCAN = 500_000
+    # sized to the actual target. The REDISTRIBUTION passes need room too:
+    # openhermes passes the code filter on only ~4.6% of the rows it
+    # scans, so filling 4.2M extra tokens costs ~165k more rows.
+    MAX_SCAN_ROWS = 600_000
+    MAX_TOTAL_SCAN = 1_500_000
+    # how many redistribution rounds to try before giving up
+    MAX_REDISTRIBUTE_ROUNDS = 4
 
     # A ZERO TOKEN BUDGET MEANS "NOTHING", regardless of whether a
     # tokenizer was supplied. This matters because the budget check used
@@ -148,62 +198,143 @@ def iter_dataset(max_docs: int | None = None,
     if want_tokens is not None and want_tokens <= 0:
         return
 
-    for name, cfg, split_key, tag in SPECS:
-        budget = None
-        if want_tokens is not None:
-            budget = int(want_tokens * shares.get(tag, 0.0))
-            if budget <= 0:
-                continue
+    # per-source resume state, for the redistribution passes
+    state: dict[str, dict] = {tag: {"rows": 0, "yielded": 0, "tokens": 0,
+                                    "exhausted": False}
+                              for *_s, tag in SPECS}
+    total_rows = 0
+
+    def _scan_source(name, cfg, split_key, tag, budget):
+        """Yield pairs from ONE source.
+
+        `budget` is the ADDITIONAL token allowance for THIS call.
+        The source is RE-OPENED and RESUMED after the rows a previous call
+        consumed, so the redistribution passes continue the same stream
+        instead of re-emitting the same pairs.
+        """
+        nonlocal real_yielded, got, total_rows
+        st = state[tag]
+        if st["exhausted"]:
+            return
         try:
             from datasets import load_dataset
             ds = load_dataset(name, cfg, split="train", streaming=True)
         except Exception:
-            continue
+            st["exhausted"] = True
+            return
 
         src_got = 0
         n = 0
-        scanned = 0
+        seen = 0
         try:
             for ex in ds:
-                scanned += 1
-                if scanned > MAX_SCAN_ROWS:
-                    break
-                if real_yielded + scanned > MAX_TOTAL_SCAN:
+                seen += 1
+                total_rows += 1
+                if total_rows > MAX_TOTAL_SCAN:
+                    return
+                if seen <= st["rows"]:
+                    continue          # RESUME: a previous pass used this row
+                if seen > MAX_SCAN_ROWS:
+                    st["exhausted"] = True   # the per-source cap is absolute
                     break
                 # category filter for OpenHermes (keeps only the code slice)
                 if tag == "openhermes":
                     cat = (ex.get("category") or "").lower()
                     if cat and cat not in OPENHERMES_CATEGORIES:
+                        st["rows"] = seen
                         continue
                 p, c = _extract(ex, split_key)
                 if not p or not c:
+                    st["rows"] = seen
                     continue
                 if min_code_frac > 0 and not _looks_like_code(c, min_code_frac):
+                    st["rows"] = seen
                     continue
-                yield p, c, tag
-                n += 1
+                # the token count: use the tokenizer if we have one,
+                # otherwise estimate from the character length. Without
+                # the estimate, a caller with want_tokens but no tok
+                # would NEVER terminate on the token budget.
+                #
+                # `cost` (when given) is the number of tokens the pair
+                # will ACTUALLY contribute to the shards - the builder
+                # passes the real fit_pair, so an over-long pair is
+                # counted after its prompt has been trimmed, and a pair
+                # that is dropped entirely counts ZERO.
+                if cost is not None:
+                    t = cost(format_pair(p, c))
+                elif tok is not None:
+                    t = len(tok.encode(format_pair(p, c)).ids) + 1
+                else:
+                    t = len(txt_of(p, c)) // 3 + 1
+                src_got += t
+                st["rows"] = seen
+                st["yielded"] += 1
+                st["tokens"] += t
+                got += t
                 real_yielded += 1
+                n += 1
+                yield p, c, tag
                 if max_docs is not None and real_yielded >= max_docs:
                     return
-                if want_tokens is not None:
-                    # the token count: use the tokenizer if we have one,
-                    # otherwise estimate from the character length. Without
-                    # the estimate, a caller with want_tokens but no tok
-                    # would NEVER terminate on the token budget.
-                    if tok is not None:
-                        t = len(tok.encode(format_pair(p, c)).ids) + 1
-                    else:
-                        t = len(txt_of(p, c)) // 3 + 1
-                    got += t
-                    src_got += t
-                    if budget is not None and src_got >= budget:
-                        break
-                    if got >= want_tokens:
-                        return
+                if want_tokens is not None and got >= want_tokens:
+                    return
+                if budget is not None and src_got >= budget:
+                    return
+            else:
+                # the stream ENDED: this source has no more data
+                st["exhausted"] = True
         except Exception:
             pass
-        if n > 0:
-            continue          # NEXT SOURCE - do not stop at the first one
+        st["rows"] = max(st["rows"], seen)
+
+    # ---- PASS 1: the nominal per-source budgets ------------------------
+    for spec in SPECS:
+        name, cfg, split_key, tag = spec
+        budget = None
+        if want_tokens is not None:
+            budget = int(want_tokens * shares.get(tag, 0.0))
+            if budget <= 0:
+                continue
+        yield from _scan_source(name, cfg, split_key, tag, budget)
+        # `max_docs` must stop the WHOLE generator, not just this source -
+        # otherwise the fallback generator runs afterwards and the caller
+        # gets MORE pairs than it asked for. (Caught by
+        # runs/_validate_instruction_budget_fix.py, T8.)
+        if max_docs is not None and real_yielded >= max_docs:
+            return
+        if want_tokens is not None and got >= want_tokens:
+            return
+
+    # ---- PASS 2+: REDISTRIBUTE THE UNFILLED BUDGET ---------------------
+    #
+    # A source that has more data but was cut off by its nominal budget
+    # releases the rest to the sources that are still hungry.
+    if want_tokens is None or got >= want_tokens:
+        pass
+    else:
+        for _round in range(MAX_REDISTRIBUTE_ROUNDS):
+            remaining = want_tokens - got
+            if remaining <= 0:
+                break
+            live = [s for s in SPECS if not state[s[3]]["exhausted"]]
+            if not live:
+                break
+            share_sum = sum(shares.get(s[3], 0.0) for s in live) or 1.0
+            progressed = False
+            for name, cfg, split_key, tag in live:
+                if got >= want_tokens:
+                    break
+                budget = int(remaining * shares.get(tag, 0.0) / share_sum)
+                if budget <= 0:
+                    continue
+                before = got
+                yield from _scan_source(name, cfg, split_key, tag, budget)
+                if got > before:
+                    progressed = True
+                if max_docs is not None and real_yielded >= max_docs:
+                    return
+            if not progressed:
+                break      # no source can give anything more
 
     # only reach here if every real source failed or was skipped
     #

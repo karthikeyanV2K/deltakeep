@@ -402,6 +402,8 @@ def main() -> None:
     ap.add_argument("--sft", action="store_true",
                     help="generate the ARM 3 SFT kernel")
     ap.add_argument("--push", action="store_true")
+    ap.add_argument("--i-have-permission", action="store_true",
+                    help="the owner of the target account has agreed to this write")
     a = ap.parse_args()
 
     if not a.sft:
@@ -411,7 +413,10 @@ def main() -> None:
     sys.path.insert(0, str(HERE))
     from push_v3_kernels import ACCOUNT_OWNER, kag
 
-    alias = "acc3"
+    # ARM 3 (the SFT) runs on `main` now (2026-11-28), like every other
+    # arm: re-pushing a version to acc3 is a WRITE on a family account and
+    # needs that owner's consent. The experiment is unchanged.
+    alias = "main"
     owner = ACCOUNT_OWNER[alias]
     out_dir = ROOT / "kaggle" / "dk-sft"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -454,8 +459,12 @@ def main() -> None:
           f"(6 corpus + ARM 1's checkpoint)")
 
     if a.push:
+        # CONSENT: a push is a WRITE. This script used to hardcode
+        # permission=True, which made the gate in scripts/kag.py a no-op for
+        # every caller. The write now happens only when the operator passed
+        # --i-have-permission to THIS script.
         rc, out = kag(alias, ["kernels", "push", "-p", str(out_dir)],
-                      permission=True)
+                      permission=a.i_have_permission)
         ok = "successfully pushed" in out.lower()
         print(f"  {'PUSHED' if ok else 'FAILED'}")
 

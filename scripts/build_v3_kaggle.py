@@ -292,15 +292,53 @@ def main(*_a, **_k):
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True, exist_ok=True)
-    _wanted = [f"shard_{SRC}_train_u16.bin", f"shard_{SRC}_eval_u16.bin"]
+
+    # STAGE EVERY SHARD, AND CONCATENATE THE TOP-UP.
+    #
+    # BUG FIX (2026-11-28): the old staging list was
+    #     _wanted = [f"shard_{SRC}_train_u16.bin", f"shard_{SRC}_eval_u16.bin"]
+    # but the builder's TOP-UP pass (data/build_v3.py, step 5) writes
+    #     shard_<src>_topup_train_u16.bin
+    # which that list does NOT match. So the top-up shards were counted in
+    # meta.json and silently DROPPED from the dataset.
+    #
+    # MEASURED (the fineweb dataset on Kaggle): meta.json says
+    #     tokens_train 470,349,224   tokens_eval 9,650,912
+    # but the uploaded shard held only
+    #     188,129,794 train tokens + 3,870,844 eval tokens
+    # i.e. 60% of the fineweb corpus was counted and never shipped.
+    #
+    # The fix: stage EVERY shard and concatenate the train shards (and the
+    # eval shards) into the two names the training kernel already knows:
+    #     shard_<src>_train_u16.bin   shard_<src>_eval_u16.bin
+    # u16 token streams concatenate cleanly - it is just a token stream.
+    # The training kernel parses the source name out of the file name, so
+    # "fineweb_topup" must NOT survive as a separate file name.
+    def _stage_group(pattern, out_name):
+        parts = sorted(OUT.glob(pattern))
+        if not parts:
+            return 0
+        dest = stage / out_name
+        with dest.open("wb") as w:
+            for p in parts:
+                with p.open("rb") as r:
+                    while True:
+                        chunk = r.read(1 << 24)
+                        if not chunk:
+                            break
+                        w.write(chunk)
+                print(f"  staged {p.name} -> {out_name} "
+                      f"({p.stat().st_size/1e6:.1f} MB)", flush=True)
+        return dest.stat().st_size
+
     _n = 0
-    for _f in _wanted:
-        _p = OUT / _f
-        if _p.exists():
-            shutil.copyfile(_p, stage / _f)
-            print(f"  staged {_f} ({_p.stat().st_size/1e6:.1f} MB)",
-                  flush=True)
+    for _kind in ("train", "eval"):
+        _out_name = f"shard_{SRC}_{_kind}_u16.bin"
+        _sz = _stage_group(f"shard_*_{_kind}_u16.bin", _out_name)
+        if _sz:
+            print(f"  staged {_out_name} ({_sz/1e6:.1f} MB)", flush=True)
             _n += 1
+    print(f"staged {_n} shard files", flush=True)
     _tok = OUT / "tokenizer-32k-digit.json"
     if _tok.exists():
         shutil.copyfile(_tok, stage / "tokenizer-32k-digit.json")
@@ -318,7 +356,20 @@ def main(*_a, **_k):
         "title": f"corpus v3 {SRC} data",
         "id": f"{DATASET_SLUG}-data",
         "licenses": [{"name": "CC0-1.0"}],
-        "isPrivate": True,
+        # PUBLIC, deliberately (was True until 2026-11-28).
+        #
+        # WHY: Kaggle does NOT let a kernel attach another account's PRIVATE
+        # dataset - it DROPS it SILENTLY, and the kernel then fails with
+        # "NO CORPUS SHARDS FOUND under /kaggle/input" or trains on a
+        # partial corpus. MEASURED on the real training arms:
+        #     ARM 1 (main)  found ['drills','fineweb','instructions']  3/6
+        #     ARM 2 (acc1)  found []                                     0/6
+        #     ARM 4 (acc4)  found ['stories']                            1/6
+        # So ARM 1 and ARM 4 trained on DIFFERENT corpora and their
+        # comparison is meaningless. The corpora are derived from public
+        # datasets (fineweb / stacksmol / wikipedia / tinystories) and this
+        # metadata already declares CC0-1.0.
+        "isPrivate": False,
     }, indent=2), encoding="utf-8")
 
     # THE UPLOAD FIX: the kernel's kaggle CLI is 2.0.2 (broken).
@@ -330,12 +381,109 @@ def main(*_a, **_k):
     _tokfile = Path("/root/.kaggle/access_token")
     if _tokfile.exists():
         os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
-    r = subprocess.run(["kaggle", "datasets", "create",
-                        "-p", str(stage), "-r", "zip", "--dir-mode", "zip"],
-                       capture_output=True, text=True)
-    print("DATASET_CREATE rc", r.returncode, flush=True)
-    print((r.stdout or "")[-1500:], flush=True)
-    print((r.stderr or "")[-1500:], flush=True)
+
+    # CREATE or VERSION - AND THEN VERIFY.
+    #
+    # WHY (2026-11-28): `kaggle datasets create` on a slug that ALREADY
+    # EXISTS returns rc=0 and DOES NOTHING. It does not error, it does not
+    # warn, it just leaves the old dataset in place. MEASURED on the real
+    # drills rebuild: the kernel staged 192.6 MB of new shards, printed
+    # "DATASET_UPLOAD_RC 0", and the dataset on Kaggle still served the
+    # 2026-11-25 files. A "successful" upload that ships the OLD data.
+    #
+    # So: ask the API whether the dataset exists, use `version` if it does,
+    # and then VERIFY by listing the dataset's files and comparing the size
+    # of the train shard with the size we staged. If the sizes disagree,
+    # print a loud failure - never a silent success.
+    _msg = "corpus v3 rebuild 2026-11-28 (digit-atom fix, all shards staged)"
+
+    def _slug_exists():
+        r = subprocess.run(["kaggle", "datasets", "list", "-m",
+                            "--page-size", "100"],
+                           capture_output=True, text=True)
+        return f"{DATASET_SLUG}-data" in ((r.stdout or "") + (r.stderr or ""))
+
+    _exists = _slug_exists()
+    print(f"  dataset {DATASET_SLUG}-data exists={_exists}", flush=True)
+
+    _attempts = []
+    if _exists:
+        _attempts.append(["kaggle", "datasets", "version", "-p", str(stage),
+                          "-r", "zip", "--dir-mode", "zip", "-m", _msg])
+        _attempts.append(["kaggle", "datasets", "version", "-p", str(stage),
+                          "-r", "zip", "-m", _msg])
+    else:
+        _attempts.append(["kaggle", "datasets", "create", "-p", str(stage),
+                          "-r", "zip", "--dir-mode", "zip"])
+        _attempts.append(["kaggle", "datasets", "create", "-p", str(stage),
+                          "-r", "zip"])
+
+    r = None
+    for _i, _cmd in enumerate(_attempts):
+        print(f"  dataset upload attempt {_i+1}: {' '.join(_cmd[2:4])} ...",
+              flush=True)
+        r = subprocess.run(_cmd, capture_output=True, text=True)
+        print(f"  rc={r.returncode}", flush=True)
+        print((r.stdout or "")[-1200:], flush=True)
+        print((r.stderr or "")[-1200:], flush=True)
+        if r.returncode == 0:
+            break
+        if "already in use" not in (r.stderr or "") + (r.stdout or "") \
+                and _i == 0:
+            print("  DATASET UPLOAD FAILED (not a duplicate-slug error)",
+                  flush=True)
+            break
+    print("DATASET_UPLOAD_RC", r.returncode if r else -1, flush=True)
+
+    # ---- VERIFY THE UPLOAD ACTUALLY REPLACED THE DATA ------------------
+    #
+    # THE UPLOAD IS ASYNCHRONOUS. `kaggle datasets version` returns rc=0
+    # IMMEDIATELY with "Dataset version is being created. Please check
+    # progress at ..." - the bytes are still uploading. So a single check
+    # right after the command compares the NEW staged size against the OLD
+    # dataset and reports a false "STALE" failure.
+    #
+    # MEASURED (2026-11-28): drills staged 192,629,844 B, the check read
+    # 53,035,128 B (the 11-25 version) one second later, and the kernel
+    # exited 2. The upload was fine; the check was early.
+    #
+    # So: poll until the on-Kaggle size matches the staged size, with a
+    # deadline. A genuine failure still fails - it just fails after the
+    # upload has had time to finish.
+    import time as _time
+    _staged_train = stage / f"shard_{SRC}_train_u16.bin"
+    _want_size = _staged_train.stat().st_size if _staged_train.exists() else 0
+    _got_size = -1
+    _deadline = _time.time() + 900          # 15 min for a ~1 GB upload
+    _last = -1
+    while _time.time() < _deadline:
+        try:
+            r2 = subprocess.run(["kaggle", "datasets", "files",
+                                 f"{DATASET_SLUG}-data", "--format", "json"],
+                                capture_output=True, text=True)
+            _j = (r2.stdout or "")
+            _i0 = _j.find("[")
+            if _i0 >= 0:
+                for _f in json.loads(_j[_i0:]) or []:
+                    if _f.get("name") == f"shard_{SRC}_train_u16.bin":
+                        _got_size = int(_f.get("size", 0))
+        except Exception as e:
+            print(f"  upload verification error: {e}", flush=True)
+        if _got_size == _want_size:
+            break
+        if _got_size != _last:
+            print(f"  ... dataset has {_got_size} B, staged {_want_size} B - "
+                  f"waiting for the upload", flush=True)
+            _last = _got_size
+        _time.sleep(20)
+    print(f"UPLOAD_VERIFY staged={_want_size} on_kaggle={_got_size}",
+          flush=True)
+    if _want_size and _got_size != _want_size:
+        print("UPLOAD_VERIFY FAILED - the dataset does NOT contain the "
+              "shards this build staged. The dataset on Kaggle is STALE.",
+              flush=True)
+        raise SystemExit(2)
+    print("UPLOAD_VERIFY OK", flush=True)
 
 
 if __name__ == "__main__":

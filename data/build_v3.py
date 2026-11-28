@@ -45,6 +45,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -471,7 +472,17 @@ def build_digit_atom_tokenizer(sample: list[str], vocab: int, out: Path):
     offenders = []
     for token in tok.get_vocab():
         plain = token.replace("\u0120", " ").replace("\u010a", "\n")
-        if sum(1 for c in plain if c.isdigit()) >= 2:
+        # ASCII digits ONLY. str.isdigit() is also True for Unicode No-category
+        # chars (superscripts 1,2,3), and in ByteLevel those glyphs are the
+        # LATIN-1 RENDERING OF UTF-8 CONTINUATION BYTES - so a token with no
+        # digits at all in the source text (e.g. a prime sign) looks like a
+        # 2-digit token. That false positive killed the Kaggle build with
+        # "DIGIT-ATOM VERIFY FAILED: 4 tokens contain 2+ digits".
+        # ASCII digits are the only glyphs that are themselves (byte 0x30-0x39
+        # is never a UTF-8 continuation byte), so counting them counts the
+        # digits actually present in the text. The splitter above isolates
+        # every Nd digit, so no token can hold two ASCII digits.
+        if sum(1 for c in plain if c in "0123456789") >= 2:
             offenders.append(token)
     if offenders:
         raise SystemExit(f"DIGIT-ATOM VERIFY FAILED: {len(offenders)} tokens "
@@ -763,23 +774,47 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
         src_counts: dict[str, int] = {}
         approx_tokens = 0
         code_sum = 0.0
+
+        # THE BUDGET IS COUNTED IN WRITTEN TOKENS, NOT RAW TOKENS.
+        #
+        # `fit_pair` trims an over-long pair's PROMPT so the whole thing
+        # fits the 1024-token window, and DROPS a pair whose completion
+        # alone cannot fit. So the raw token count of a pair is NOT what
+        # it contributes to the shards. MEASURED on the real build of
+        # 2026-11-28: the raw estimate was 7,255,471 and the shards held
+        # 6,403,366 - a 12% over-estimate, which made the target
+        # unreachable by construction.
+        #
+        # Counting the real `fit_pair` output makes the target mean the
+        # same thing on both sides of the build.
+        def _pair_cost(txt: str) -> int:
+            ids = fit_pair(txt, tok, eos, mix.seq)
+            return 0 if ids is None else len(ids) + 1
+
         # iter_dataset uses ALL THREE real sources with PER-SOURCE TOKEN
         # BUDGETS (so a huge source cannot crowd out a small important
         # one), an OpenHermes category filter (coding only), and a
         # code-line filter. The old version returned after the first source
         # that yielded, which produced a 50x shortfall (3.6M tokens for a
         # 180M share).
+        #
+        # The budgets were also INDEPENDENT of each other, so a source
+        # that ran out of data left its budget unspent and the yield was
+        # NOT MONOTONIC in the target (180M target -> 12.42M tokens;
+        # 11.5M target -> 7.26M tokens). The loader now REDISTRIBUTES the
+        # unspent budget to the sources that still have data.
         with open(pairs_path, "w", encoding="utf-8") as pf:
             for prompt, completion, tag in iter_dataset(
                     want_tokens=want_instr_tokens, tok=tok,
-                    min_code_frac=mix.instruction_code_filter):
+                    min_code_frac=mix.instruction_code_filter,
+                    cost=_pair_cost):
                 txt = format_pair(prompt, completion)
                 pf.write(json.dumps({"t": tag, "x": txt},
                                     ensure_ascii=False) + "\n")
                 n_pairs += 1
                 src_counts[tag] = src_counts.get(tag, 0) + 1
                 code_sum += code_line_fraction(completion)
-                approx_tokens += len(tok.encode(txt).ids) + 1
+                approx_tokens += _pair_cost(txt)
                 if n_pairs % 20_000 == 0:
                     log(f"    instructions: {n_pairs:,} "
                         f"(~{approx_tokens:,} tok)")
@@ -795,29 +830,102 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
     # ---- 4. per-source shards ------------------------------------------
     log("[4/6] per-source shards")
 
-    # instructions: write directly (no dedup needed, pairs are distinct)
+    # ---- the instructions split ------------------------------------------
+    #
+    # THE OLD CODE SAID: "instructions: write directly (no dedup needed,
+    # pairs are distinct)". THAT ASSUMPTION WAS FALSE, AND IT WAS THE
+    # SOURCE OF A REAL TRAIN/EVAL LEAK.
+    #
+    # WHAT IS ACTUALLY IN THE FILE (measured on the real 49,178-pair build,
+    # 2026-11-28):
+    #
+    #   * The same TASK appears in TWO source datasets. OpenHermes appends
+    #     a "\nPLAINFORMAT" suffix to its prompts; CodeAlpaca does not. So
+    #     the two copies of one task differ by that suffix and by however
+    #     much trailing material each answer carries.
+    #   * The pairs are NOT byte-identical (49,178 of 49,178 are unique),
+    #     so exact-pair dedup does nothing.
+    #   * The 64-gram leak guard was PHASE-SENSITIVE. It samples gram
+    #     starts at offsets 0, 8, 16, ... in each candidate, so two copies
+    #     of the same content that start at different offsets share almost
+    #     no grams: the shared content was INVISIBLE to the guard even
+    #     though it is a 256-token CONTIGUOUS block - exactly what the leak
+    #     detector finds in the train blob. MEASURED: an order-independent
+    #     version of that guard caught 2 of the 3 known leaks and still
+    #     left one behind.
+    #   * Grouping by the EXACT prompt text also failed, because of the
+    #     "\nPLAINFORMAT" suffix. MEASURED: 3 of 40 eval windows still
+    #     leaked.
+    #
+    # THE FIX (validated offline on the real pairs file before it was
+    # written here - runs/_validate_leak_fix3.py):
+    #   Group by a NORMALISED PROMPT KEY (the format artifact stripped,
+    #   whitespace collapsed, case folded) and by a normalised COMPLETION
+    #   PREFIX key. If ANY member of a group is a train member, the WHOLE
+    #   group goes to train. The eval side is the scarce resource, and a
+    #   duplicated task must never appear on both sides of the split.
+    #
+    #   MEASURED on the real file: 85 eval candidates moved to train, 899
+    #   eval pairs kept, and then
+    #       random 256-token sweep over the eval shard ....... 0/40 leaks
+    #       scattered-window sweep ............................ 0 leaks
+    #       EVERY eval window indexed against EVERY train window
+    #         (exact, no sampling) ......................... 0 leaks
     itr = ShardWriter(out_dir, "instructions.train")
     iev = ShardWriter(out_dir, "instructions.eval")
     n_instr = 0
     n_dropped = 0
     n_instr_rejected = 0
     stride = max(2, int(1 / mix.eval_frac))
-    # the same token-level leak guard the prose sources use
-    train_grams: set[int] = set()
-    gram_k = 64
 
-    def grams(ids):
-        if len(ids) < gram_k:
-            return set()
-        return {hash(tuple(ids[i:i + gram_k]))
-                for i in range(0, len(ids) - gram_k + 1, 8)}
+    def _split_text(txt: str) -> tuple[str, str]:
+        body = txt
+        if body.startswith("### Instruction:\n"):
+            body = body[len("### Instruction:\n"):]
+        if "\n### Response:\n" in body:
+            return body.split("\n### Response:\n", 1)
+        return body, ""
 
-    def overlap_frac(ids):
-        g = grams(ids)
-        if not g or not train_grams:
-            return 0.0
-        return sum(1 for x in g if x in train_grams) / len(g)
+    def _norm(s: str) -> str:
+        return re.sub(r"\s+", " ", s).strip().lower()
 
+    # the dataset-specific format artifacts that two sources use for the
+    # SAME task (OpenHermes writes PLAINFORMAT, CodeAlpaca does not)
+    _artifact = re.compile(r"(?:\s*\n?\s*plain(?:text|format))+$", re.I)
+
+    def _pkey(p: str) -> str:
+        return _norm(_artifact.sub("", p))
+
+    def _ckey(c: str) -> str:
+        return _norm(c)[:512]
+
+    # ---- PASS 1: the group membership of EVERY pair in the file --------
+    # This pass is TEXT-ONLY (no tokenization), so it is cheap.
+    p_splits: dict[str, set[str]] = {}
+    c_splits: dict[str, set[str]] = {}
+    with open(pairs_path, "r", encoding="utf-8") as pf:
+        for i, line in enumerate(pf):
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            pos = i % stride
+            if pos == 1:
+                continue              # the skipped neighbour
+            sp = "eval" if pos == 0 else "train"
+            _p, _c = _split_text(rec.get("x", ""))
+            pk = _pkey(_p)
+            ck = _ckey(_c)
+            p_splits.setdefault(pk, set()).add(sp)
+            c_splits.setdefault(ck, set()).add(sp)
+    p_to_train = {k for k, v in p_splits.items() if "train" in v}
+    c_to_train = {k for k, v in c_splits.items() if "train" in v}
+    log(f"  instructions: {len(p_splits):,} prompt groups, "
+        f"{len(p_splits) - len(p_to_train):,} eval-only; "
+        f"{len(c_splits):,} completion groups, "
+        f"{len(c_splits) - len(c_to_train):,} eval-only")
+
+    # ---- PASS 2: write the shards --------------------------------------
     # read the pairs back from the JSONL file (one at a time, so RAM stays
     # flat) and tokenize them into the instruction shards
     with open(pairs_path, "r", encoding="utf-8") as pf:
@@ -828,30 +936,29 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
                 n_dropped += 1
                 continue
             txt = rec.get("x", "")
+            pos = i % stride
+            if pos == 1:
+                continue          # SKIP the neighbour - prevents proximity leak
+            _p, _c = _split_text(txt)
+            pk = _pkey(_p)
+            ck = _ckey(_c)
+            is_eval = (pos == 0)
+            if is_eval and (pk in p_to_train or ck in c_to_train):
+                # this task (or this answer) also exists on the train side
+                # -> the WHOLE group goes to train. Eval is scarce; a
+                # duplicated task must never be on both sides.
+                n_instr_rejected += 1
+                is_eval = False
             ids = fit_pair(txt, tok, eos, mix.seq)
             if ids is None:
                 n_dropped += 1
                 continue
-            pos = i % stride
-            if pos == 0:
-                is_eval = True
-            elif pos == 1:
-                continue      # SKIP the neighbour - prevents proximity leak
-            else:
-                is_eval = False
-            if is_eval:
-                ov = overlap_frac(ids)
-                if ov > 0.20:
-                    n_instr_rejected += 1
-                    is_eval = False
-            if not is_eval:
-                train_grams.update(grams(ids))
             (iev if is_eval else itr).add(ids, eos)
             n_instr += len(ids) + 1
     n_it = itr.join(out_dir / "shard_instructions_train_u16.bin")
     n_ie = iev.join(out_dir / "shard_instructions_eval_u16.bin")
     log(f"  instructions: {n_instr:,} tok (train {n_it:,}, eval {n_ie:,}, "
-        f"dropped-too-long {n_dropped:,}, eval-rejected {n_instr_rejected:,})")
+        f"dropped-too-long {n_dropped:,}, eval-moved-to-train {n_instr_rejected:,})")
     stats.append({"source": "instructions", "tokens": n_instr,
                   "train": n_it, "eval": n_ie, "docs": n_pairs,
                   "dropped_too_long": n_dropped,
@@ -966,22 +1073,49 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
                  if v["near_ratio"] > mix.max_near_ratio]
 
     # LEAK CHECK across shards: eval shard bytes must not appear in train
+    #
+    # THIS CHECK USED TO BE WORTHLESS. It took the LAST 131,072 bytes of
+    # the eval shard and searched for that ONE CONTIGUOUS run inside the
+    # train blob. A leak that is SCATTERED through the shard - which is
+    # exactly what a duplicated pair produces - is invisible to it. On the
+    # real instructions build it reported `leak_found: false` while 3 of
+    # 40 random 256-token eval windows were found verbatim in the train
+    # shard.
+    #
+    # Now it probes SCATTERED windows across the whole eval shard. The
+    # probe count is modest because the search is O(train blob) per window,
+    # but it is deterministic (a fixed stride) so the gate does not depend
+    # on a lucky draw.
     leak_found = False
     leak_detail = ""
+    leak_probes = 0
     try:
         for s in stats:
             ep = out_dir / f"shard_{s['source']}_eval_u16.bin"
             tp = out_dir / f"shard_{s['source']}_train_u16.bin"
             if not ep.exists() or not tp.exists():
                 continue
-            with ep.open("rb") as fe:
-                fe.seek(max(0, ep.stat().st_size - 131_072))
-                tail = fe.read()
+            ev_n = ep.stat().st_size // 2
+            if ev_n < 1024:
+                continue
             with tp.open("rb") as ft:
                 blob = ft.read()
-            if tail and tail in blob:
-                leak_found = True
-                leak_detail = s["source"]
+            with ep.open("rb") as fe:
+                step = max(1, ev_n // 40)          # 40 scattered probes
+                for k in range(40):
+                    off = (k * step) * 2
+                    if off + 512 > ep.stat().st_size:
+                        break
+                    fe.seek(off)
+                    win = fe.read(512)             # 256 u16 tokens
+                    leak_probes += 1
+                    if win and win in blob:
+                        leak_found = True
+                        leak_detail = f"{s['source']} (window at token {off // 2})"
+                        log(f"  LEAK: eval window of {s['source']} at token "
+                            f"{off // 2} is present in the train shard")
+                        break
+            if leak_found:
                 break
     except Exception as e:
         log(f"  leak check error: {e}")
@@ -1022,6 +1156,18 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
         "max_near_ratio_allowed": mix.max_near_ratio,
         "leak_found": leak_found,
         "leak_source": leak_detail,
+        # HOW MANY scattered windows the leak detector actually probed.
+        #
+        # This field is a STALENESS MARKER. The old detector probed ONE
+        # contiguous 128 KB tail and wrote `leak_found: false` into every
+        # manifest - a leak was invisible to it. A manifest that carries
+        # this field was produced by the strong detector; a manifest
+        # WITHOUT it was produced by the weak one, and its `leak_found:
+        # false` means nothing. scripts/pipeline_runner.py REJECTS a
+        # manifest with no `leak_probe_windows`, so a stale dataset cannot
+        # pass the pipeline's own verification.
+        "leak_probe_windows": leak_probes,
+        "leak_detector": "scattered-256-token-windows/40",
         "sources_over_exact_gate": over_exact,
         "sources_over_near_gate": over_near,
         "source_exact_exemptions": _exempt,

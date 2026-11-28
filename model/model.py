@@ -8,7 +8,25 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import sys
-sys.path.insert(0, "X:/Ai/model")
+# THE PATH MUST BE RELATIVE TO THIS FILE.
+#
+# It used to be `sys.path.insert(0, "X:/Ai/model")` - a path that DOES NOT
+# EXIST. The consequence was measured, not assumed:
+#
+#     ModuleNotFoundError: No module named 'retention'
+#
+# so `import model.model` failed from the repo root AND from anywhere else,
+# and `model/check_real.py` - the LIVE-MODEL PARITY GATE, the one check that
+# the model actually works - could not run at all.
+#
+# `model/retention.py` sits NEXT TO this file, so the directory that has to
+# be on sys.path is this file's own directory.
+#
+# NOTE: this line is STRIPPED from the Kaggle kernel by
+# scripts/build_train_kernels.py, which removes every `sys.path.insert(...)`
+# line from this source (the retention module is inlined above it there).
+# So this fix cannot change the kernel.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from retention import Retention, RMSNorm, D_MODEL, MLP_HIDDEN
 
 if os.environ.get("XAI_MODEL", "").lower() in ("305m", "big"):

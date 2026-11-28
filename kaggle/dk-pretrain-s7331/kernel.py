@@ -27,7 +27,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 # the checkpoint dataset this arm will upload (ARM 3 attaches it)
 CKPT_TITLE = "dk pretrain-s7331 ckpt"
-CKPT_SLUG = "family-acc1/dk-pretrain-s7331-ckpt"
+CKPT_SLUG = "karthikeyanv2k/dk-pretrain-s7331-ckpt"
 
 
 def log(msg):
@@ -701,7 +701,10 @@ tok = Tokenizer.from_file(str(tok_path))
 offenders = []
 for t in tok.get_vocab():
     plain = t.replace("\u0120", " ").replace("\u010a", "\n")
-    if sum(1 for c in plain if c.isdigit()) >= 2:
+    # ASCII digits only: str.isdigit() also matches Unicode No chars, whose
+    # ByteLevel glyphs are UTF-8 continuation bytes - the false positive that
+    # killed the corpus builds and would make G0d REJECT a correct tokenizer
+    if sum(1 for c in plain if c in "0123456789") >= 2:
         offenders.append(t)
 if offenders:
     raise SystemExit(f"G0d FAILED: {len(offenders)} tokens have 2+ digits")
@@ -833,7 +836,7 @@ log(f"[pretrain] done at step {step}")
 # (the build SUCCEEDED, the download failed).
 #
 # So we upload it as a DATASET, and ARM 3 ATTACHES it as a read-only input.
-# The slug is family-acc1/dk-pretrain-s7331-ckpt.
+# The slug is karthikeyanv2k/dk-pretrain-s7331-ckpt.
 if step > 0:
     stage = Path("/kaggle/working/ckpt_ds")
     if stage.exists():
@@ -844,7 +847,7 @@ if step > 0:
         f"{(stage / 'latest.pt').stat().st_size / 1e6:.1f} MB")
     (stage / "dataset-metadata.json").write_text(json.dumps({
         "title": "dk pretrain-s7331 ckpt",
-        "id": "family-acc1/dk-pretrain-s7331-ckpt",
+        "id": "karthikeyanv2k/dk-pretrain-s7331-ckpt",
         "licenses": [{"name": "CC0-1.0"}],
         "isPrivate": True,
     }, indent=2), encoding="utf-8")

@@ -1,0 +1,140 @@
+{
+  "tokens_total": 6403366,
+  "tokens_train": 6303876,
+  "tokens_eval": 99490,
+  "target": 11500000,
+  "vocab": 32000,
+  "digit_atom": true,
+  "has_instructions": true,
+  "instruction_code_share": 0.7138,
+  "min_instruction_code_share": 0.35,
+  "sources": [
+    {
+      "source": "instructions",
+      "tokens": 6403366,
+      "train": 6303876,
+      "eval": 99490,
+      "docs": 25713,
+      "dropped_too_long": 513,
+      "eval_rejected": 70,
+      "subsources": {
+        "no_robots": 1008,
+        "openhermes": 9271,
+        "codealpaca": 15434
+      }
+    },
+    {
+      "source": "drills",
+      "tokens": 0,
+      "train": 0,
+      "eval": 0,
+      "docs": 0
+    },
+    {
+      "source": "fineweb",
+      "tokens": 0,
+      "train": 0,
+      "eval": 0,
+      "docs": 0,
+      "eval_rejected": 0
+    },
+    {
+      "source": "wikipedia",
+      "tokens": 0,
+      "train": 0,
+      "eval": 0,
+      "docs": 0,
+      "eval_rejected": 0
+    },
+    {
+      "source": "stories",
+      "tokens": 0,
+      "train": 0,
+      "eval": 0,
+      "docs": 0,
+      "eval_rejected": 0
+    },
+    {
+      "source": "python",
+      "tokens": 0,
+      "train": 0,
+      "eval": 0,
+      "docs": 0,
+      "eval_rejected": 0
+    },
+    {
+      "source": "fineweb_topup",
+      "tokens": 0,
+      "train": 0,
+      "eval": 0,
+      "docs": 0,
+      "eval_rejected": 0
+    }
+  ],
+  "dedup": {
+    "fineweb": {
+      "docs_seen": 0,
+      "dropped_exact": 0,
+      "dropped_near": 0,
+      "exact_ratio": 0.0,
+      "near_ratio": 0.0,
+      "max_exact_allowed": 0.01,
+      "exempted": false,
+      "over_gate": false
+    },
+    "wikipedia": {
+      "docs_seen": 0,
+      "dropped_exact": 0,
+      "dropped_near": 0,
+      "exact_ratio": 0.0,
+      "near_ratio": 0.0,
+      "max_exact_allowed": 0.01,
+      "exempted": false,
+      "over_gate": false
+    },
+    "stories": {
+      "docs_seen": 0,
+      "dropped_exact": 0,
+      "dropped_near": 0,
+      "exact_ratio": 0.0,
+      "near_ratio": 0.0,
+      "max_exact_allowed": 0.05,
+      "exempted": true,
+      "over_gate": false
+    },
+    "python": {
+      "docs_seen": 0,
+      "dropped_exact": 0,
+      "dropped_near": 0,
+      "exact_ratio": 0.0,
+      "near_ratio": 0.0,
+      "max_exact_allowed": 0.01,
+      "exempted": false,
+      "over_gate": false
+    },
+    "fineweb_topup": {
+      "docs_seen": 0,
+      "dropped_exact": 0,
+      "dropped_near": 0,
+      "exact_ratio": 0.0,
+      "near_ratio": 0.0,
+      "max_exact_allowed": 0.01,
+      "exempted": false,
+      "over_gate": false
+    }
+  },
+  "worst_exact_ratio": 0.0,
+  "worst_near_ratio": 0.0,
+  "max_exact_ratio_allowed": 0.01,
+  "max_near_ratio_allowed": 0.08,
+  "leak_found": false,
+  "leak_source": "",
+  "leak_probe_windows": 40,
+  "leak_detector": "scattered-256-token-windows/40",
+  "sources_over_exact_gate": [],
+  "sources_over_near_gate": [],
+  "source_exact_exemptions": {
+    "stories": 0.05
+  },
+  "PASS": true
+}

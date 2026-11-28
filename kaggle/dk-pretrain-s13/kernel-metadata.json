@@ -13,9 +13,9 @@
   "model_sources": [],
   "dataset_sources": [
     "karthikeyanv2k/corpus-v3-fineweb-data",
-    "family-acc1/corpus-v3-python-data",
-    "family-acc3/corpus-v3-wikipedia-data",
-    "family-acc4/corpus-v3-stories-data",
+    "karthikeyanv2k/corpus-v3-python-data",
+    "karthikeyanv2k/corpus-v3-wikipedia-data",
+    "karthikeyanv2k/corpus-v3-stories-data",
     "karthikeyanv2k/corpus-v3-drills-data",
     "karthikeyanv2k/corpus-v3-instructions-data"
   ],

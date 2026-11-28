@@ -114,6 +114,8 @@ def main() -> None:
     ap.add_argument("--interval", type=int, default=300)
     ap.add_argument("--no-relaunch", action="store_true",
                     help="report deaths but do not relaunch")
+    ap.add_argument("--i-have-permission", action="store_true",
+                    help="the owner of acc1/acc3/acc4 has agreed to this write")
     a = ap.parse_args()
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -157,12 +159,18 @@ def main() -> None:
                         log(f"    {l[:200]}")
                     if launches.get(key, 0) < RELAUNCH_LIMIT:
                         launches[key] = launches.get(key, 0) + 1
-                        r = subprocess.run(
-                            [sys.executable, str(HERE / "kag.py"), alias,
-                             "kernels", "push", "-p",
-                             str(ROOT / "kaggle" / slug),
-                             "--i-have-permission"],
-                            capture_output=True)
+                        # CONSENT. A relaunch is a WRITE. This script used
+                        # to hardcode "--i-have-permission", which turned
+                        # the gate in scripts/kag.py into a no-op for every
+                        # auto-relaunch - and an auto-relaunch is exactly
+                        # the kind of write nobody is watching. The flag is
+                        # now appended only when the operator passed it.
+                        _cmd = [sys.executable, str(HERE / "kag.py"), alias,
+                                "kernels", "push", "-p",
+                                str(ROOT / "kaggle" / slug)]
+                        if a.i_have_permission:
+                            _cmd.append("--i-have-permission")
+                        r = subprocess.run(_cmd, capture_output=True)
                         o = ((r.stdout or b"") + (r.stderr or b"")).decode(
                             "utf-8", errors="replace")
                         ok = "successfully pushed" in o.lower()

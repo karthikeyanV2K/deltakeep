@@ -6,10 +6,14 @@ G4 no-global-TxT EMPIRICAL: peak-mem slope T=1024->8192 (linear = pass)
 G5 state-norm bound over 10k recurrent steps
 G6 grad-flow + learn gate: cycle task loss must drop <1.0, qkv/gate_a/embed grads >0
 G7 throughput fwd+bwd B2xT1024 on CUDA
-Run: py -3.13 X:/Ai/model/check_real.py
+Run: python model/check_real.py     (from the repo root)
 """
-import sys, time
-sys.path.insert(0, "X:/Ai/model")
+import os, sys, time
+# THE PATH MUST BE RELATIVE TO THIS FILE. It used to be
+# `sys.path.insert(0, "X:/Ai/model")`, which DOES NOT EXIST, so this gate
+# could not even import the model it is supposed to check. `retention.py`
+# and `model.py` sit next to this file.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import torch
 import torch.nn as nn
 from retention import Retention, D_MODEL

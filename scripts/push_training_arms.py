@@ -38,6 +38,10 @@ ARMS = [
 ]
 SFT = ("acc3", "dk-sft")
 
+# CONSENT: writes to a family account need that owner's explicit agreement.
+# Off unless --i-have-permission is passed to THIS script.
+CONSENT = False
+
 
 def push(alias: str, arm: str, force: bool = False) -> bool:
     owner = ACCOUNT_OWNER[alias]
@@ -51,10 +55,16 @@ def push(alias: str, arm: str, force: bool = False) -> bool:
             state = out.split("KernelWorkerStatus.")[-1].split('"')[0]
             print(f"  {arm:20s} already exists ({state}) - skip")
             return False
-    r = subprocess.run(
-        [sys.executable, str(HERE / "kag.py"), alias, "kernels", "push",
-         "-p", str(d), "--i-have-permission"],
-        capture_output=True)
+    cmd = [sys.executable, str(HERE / "kag.py"), alias, "kernels", "push",
+           "-p", str(d)]
+    # CONSENT. Writing to a family account (acc1 / acc3 / acc4) needs that
+    # owner's explicit agreement. This script used to hardcode
+    # "--i-have-permission" on the command line, which made the gate in
+    # scripts/kag.py a no-op for every caller of this script. The flag is
+    # now appended ONLY when the operator passed it to THIS script.
+    if CONSENT:
+        cmd.append("--i-have-permission")
+    r = subprocess.run(cmd, capture_output=True)
     out = ((r.stdout or b"") + (r.stderr or b"")).decode(
         "utf-8", errors="replace")
     out = "".join(c if c.isascii() or c in "\n\r\t" else "?" for c in out)
@@ -72,7 +82,11 @@ def main() -> None:
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--include-sft", action="store_true",
                     help="also push ARM 3 (it needs ARM 1's checkpoint)")
+    ap.add_argument("--i-have-permission", action="store_true",
+                    help="the owner of acc1/acc3/acc4 has agreed to this write")
     a = ap.parse_args()
+    global CONSENT
+    CONSENT = a.i_have_permission
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:

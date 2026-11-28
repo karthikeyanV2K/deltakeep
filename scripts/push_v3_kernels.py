@@ -36,11 +36,17 @@ ROOT = HERE.parent
 # The targets are the PER-SOURCE token budgets from the mix spec, scaled to
 # a 1.2B corpus. Each kernel builds ONLY its own source (the isolation is
 # what makes the mix exact) and uploads it as a Kaggle dataset.
+#
+# ALL SIX NOW BUILD ON `main` (2026-11-28). The digit-atom gate bug killed
+# every source's build, so all 6 had to be rebuilt; building them on the
+# project's own account means the whole corpus phase needs no permission
+# from any family account. Kaggle allows 5 concurrent CPU sessions per
+# account, so 5 builds still run in parallel.
 PLAN = [
     ("main", "fineweb",      480_000_000),
-    ("acc1", "python",       120_000_000),
-    ("acc3", "wikipedia",    120_000_000),
-    ("acc4", "stories",      120_000_000),
+    ("main", "python",       120_000_000),
+    ("main", "wikipedia",    120_000_000),
+    ("main", "stories",      120_000_000),
     ("main", "drills",       180_000_000),
     ("main", "instructions", 180_000_000),
 ]

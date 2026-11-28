@@ -51,7 +51,12 @@ env["KAGGLE_API_TOKEN"] = str(Path.home() / ".kaggle" / ACCOUNTS[alias][0])
 
 cmd = [sys.executable, str(HERE / "kag.py"), alias,
        "datasets", "create", "-p", str(stage),
-       "-r", "zip", "--dir-mode", "zip", "--i-have-permission"]
+       "-r", "zip", "--dir-mode", "zip"]
+# CONSENT: this script used to hardcode "--i-have-permission", which made
+# the gate in scripts/kag.py a no-op for every caller. The write now
+# happens only when the operator passed the flag to THIS script.
+if "--i-have-permission" in sys.argv:
+    cmd.append("--i-have-permission")
 print("RUNNING:", " ".join(cmd))
 print()
 r = subprocess.run(cmd, capture_output=True, env=env)

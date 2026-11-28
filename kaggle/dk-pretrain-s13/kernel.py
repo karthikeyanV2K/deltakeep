@@ -701,7 +701,10 @@ tok = Tokenizer.from_file(str(tok_path))
 offenders = []
 for t in tok.get_vocab():
     plain = t.replace("\u0120", " ").replace("\u010a", "\n")
-    if sum(1 for c in plain if c.isdigit()) >= 2:
+    # ASCII digits only: str.isdigit() also matches Unicode No chars, whose
+    # ByteLevel glyphs are UTF-8 continuation bytes - the false positive that
+    # killed the corpus builds and would make G0d REJECT a correct tokenizer
+    if sum(1 for c in plain if c in "0123456789") >= 2:
         offenders.append(t)
 if offenders:
     raise SystemExit(f"G0d FAILED: {len(offenders)} tokens have 2+ digits")

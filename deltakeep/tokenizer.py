@@ -46,7 +46,7 @@ def is_digit_atom(tok) -> bool:
     """
     for token in tok.get_vocab():
         plain = _plain(token)
-        if sum(1 for c in plain if c.isdigit()) >= 2:
+        if sum(1 for c in plain if c in "0123456789") >= 2:
             return False
     return True
 
@@ -94,7 +94,7 @@ def digit_atom_tokenizer(texts: Sequence[str], vocab_size: int = 32_000,
     new_tokens: list[str] = []
     for token in list(vocab):
         plain = _plain(token)
-        if sum(1 for c in plain if c.isdigit()) < 2:
+        if sum(1 for c in plain if c in "0123456789") < 2:
             continue
         # keep the non-digit parts as they are, and split the digits
         pieces = re.findall(r"\d|[^\d]+", plain)
@@ -132,7 +132,7 @@ def digit_atom_report(tok) -> dict:
     offenders = []
     for token in tok.get_vocab():
         plain = _plain(token)
-        if sum(1 for c in plain if c.isdigit()) >= 2:
+        if sum(1 for c in plain if c in "0123456789") >= 2:
             offenders.append(token)
     return {
         "vocab_size": tok.get_vocab_size(),

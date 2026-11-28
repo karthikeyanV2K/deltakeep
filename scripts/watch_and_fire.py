@@ -45,11 +45,27 @@ from push_v3_kernels import ACCOUNT_OWNER, kag  # noqa: E402
 LOG = ROOT / "runs" / "watcher.log"
 LOG.parent.mkdir(parents=True, exist_ok=True)
 
+# THE CORPUS DATASETS NOW ALL LIVE ON `main`.
+#
+# WHY (2026-11-28): the corpus builds were re-run on the project's own
+# account. Two reasons, both forced by measurement:
+#   1. the digit-atom gate bug killed EVERY source's build, so all 6 had to
+#      be rebuilt anyway;
+#   2. Kaggle does NOT let a kernel attach another account's PRIVATE
+#      dataset - it drops it SILENTLY. MEASURED on the real training arms:
+#          ARM 1 (main)  found ['drills','fineweb','instructions']   3/6
+#          ARM 2 (acc1)  found []                                     0/6
+#          ARM 4 (acc4)  found ['stories']                            1/6
+#      so ARM 1 and ARM 4 trained on DIFFERENT corpora and their
+#      comparison was meaningless. The corpus datasets are now PUBLIC
+#      (scripts/build_v3_kaggle.py), so any account can attach them.
+# Kaggle allows 5 concurrent CPU sessions per account, so 5 of the 6 builds
+# still run in parallel - the 4-account split bought no extra parallelism.
 CORPUS_DATASETS = {
     "fineweb": ("main", "karthikeyanv2k/corpus-v3-fineweb-data"),
-    "python": ("acc1", "family-acc1/corpus-v3-python-data"),
-    "wikipedia": ("acc3", "family-acc3/corpus-v3-wikipedia-data"),
-    "stories": ("acc4", "family-acc4/corpus-v3-stories-data"),
+    "python": ("main", "karthikeyanv2k/corpus-v3-python-data"),
+    "wikipedia": ("main", "karthikeyanv2k/corpus-v3-wikipedia-data"),
+    "stories": ("main", "karthikeyanv2k/corpus-v3-stories-data"),
     "drills": ("main", "karthikeyanv2k/corpus-v3-drills-data"),
     "instructions": ("main", "karthikeyanv2k/corpus-v3-instructions-data"),
 }
@@ -57,12 +73,24 @@ CORPUS_DATASETS = {
 # the training arms: (alias, arm_name, needs_what)
 #   corpus      -> needs the 6 corpus datasets
 #   arm1_ckpt   -> additionally needs ARM 1's checkpoint dataset
+#
+# ALL THREE PRETRAIN ARMS NOW RUN ON `main`, for the same reason as the
+# corpora: re-pushing a version to acc1/acc4 is a WRITE on a family
+# account and needs that owner's consent. On `main` the whole comparison
+# runs on the project's own account, needs nobody's permission, and the
+# experiment itself is unchanged (same seeds, same data, same code).
 ARMS = [
     ("main", "pretrain-s13", "corpus"),
-    ("acc1", "pretrain-s7331", "corpus"),
-    ("acc4", "pretrain-seat", "corpus"),
-    ("acc3", "sft", "arm1_ckpt"),
+    ("main", "pretrain-s7331", "corpus"),
+    ("main", "pretrain-seat", "corpus"),
+    ("main", "sft", "arm1_ckpt"),
 ]
+
+# CONSENT: writes to a family account need that owner's explicit agreement.
+# The watcher used to hardcode permission=True, which would have pushed to
+# acc1/acc3/acc4 without asking. It is now off unless --i-have-permission
+# is passed.
+CONSENT = False
 
 ARM1_CKPT = "karthikeyanv2k/dk-pretrain-s13-ckpt"
 
@@ -76,7 +104,7 @@ def log(msg: str) -> None:
 
 def datasets_of(alias: str) -> set[str]:
     """Which datasets does this account own (or can see)?"""
-    rc, out = kag(alias, ["datasets", "list", "-m", "--page-size", "100"])
+    rc, out = kag(alias, ["datasets", "list", "-m", "-v", "--page-size", "100"])
     if rc != 0:
         return set()
     refs = set()
@@ -107,7 +135,7 @@ def push_if_needed(alias: str, arm: str, force: bool = False) -> bool:
         log(f"  {arm:16s} NO KERNEL GENERATED - run build_train_kernels.py")
         return False
     rc, out = kag(alias, ["kernels", "push", "-p", str(out_dir)],
-                  permission=True)
+                  permission=CONSENT)
     ok = "successfully pushed" in out.lower()
     log(f"  {arm:16s} {'PUSHED' if ok else 'FAILED'} ({owner}/{slug})")
     if not ok:
@@ -161,13 +189,19 @@ def cycle(force: bool = False) -> str:
 
 
 def main() -> None:
+    global CONSENT
     ap = argparse.ArgumentParser()
     ap.add_argument("--loop", action="store_true",
                     help="keep polling instead of one cycle")
     ap.add_argument("--interval", type=int, default=300, help="seconds")
     ap.add_argument("--force", action="store_true",
                     help="push even if the kernel already exists")
+    ap.add_argument("--i-have-permission", action="store_true",
+                    help="the family account owners have agreed to writes "
+                         "on their accounts (needed only if an arm is "
+                         "assigned to acc1/acc3/acc4)")
     a = ap.parse_args()
+    CONSENT = a.i_have_permission
 
     log(f"watcher started (interval {a.interval}s, force={a.force})")
     while True:
@@ -188,3 +222,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

@@ -9,7 +9,7 @@ import os, sys, json, subprocess, shutil, random
 from pathlib import Path
 
 SRC = "instructions"
-TARGET = 180000000
+TARGET = 11500000
 DATASET_SLUG = "karthikeyanv2k/corpus-v3-instructions"
 OUT = Path("/kaggle/working/v3")
 
@@ -94,7 +94,8 @@ def iter_dataset(max_docs: int | None = None,
                  want_tokens: int | None = None,
                  tok=None,
                  source_shares: dict | None = None,
-                 min_code_frac: float = 0.0) -> Iterator[tuple[str, str, str]]:
+                 min_code_frac: float = 0.0,
+                 cost=None) -> Iterator[tuple[str, str, str]]:
     """Yield (prompt, completion, source_name).
 
     Uses ALL THREE real sources with PER-SOURCE TOKEN BUDGETS, so a huge
@@ -106,8 +107,53 @@ def iter_dataset(max_docs: int | None = None,
     like code — this is what makes the mix code-heavy rather than merely
     large.
 
+    `cost` is an OPTIONAL callable `txt -> int`: the number of tokens the
+    pair will ACTUALLY contribute to the shards. The builder passes the
+    real `fit_pair`, so the budget is counted in WRITTEN tokens rather than
+    in RAW tokens. This matters because `fit_pair` trims an over-long
+    pair's PROMPT to fit the 1024-token window and DROPS a pair whose
+    completion alone cannot fit. MEASURED on the real build of 2026-11-28:
+    the raw-token estimate was 7,255,471 and the shards held 6,403,366 -
+    a 12% over-estimate, which made the target unreachable by construction.
+    Counting what is actually written makes the target mean the same thing
+    on both sides of the build.
+
     If no real source is reachable, falls back to the deterministic
     generator so a build NEVER ships without instruction data.
+
+    ---------------------------------------------------------------------------
+    THE BUG THIS FUNCTION USED TO HAVE - AND WHY THE FIX IS NOT OPTIONAL
+    ---------------------------------------------------------------------------
+    The per-source budgets were `share * want_tokens`, INDEPENDENT of each
+    other, and a source that ran out of data simply moved on. The leftover
+    budget was LOST. The consequence was that the YIELD WAS NOT MONOTONIC IN
+    THE TARGET, which is absurd:
+
+        want_tokens = 180,000,000  ->  yielded 12,420,034
+        want_tokens =  11,500,000  ->  yielded  7,255,471   <-- SMALLER
+
+    MEASURED on the real Kaggle build of 2026-11-28 (target 11,500,000):
+
+        instruction pairs: 25,713
+          no_robots  1,008 pairs  ~0.3M tok   (budget 1.725M - DATA EXHAUSTED)
+          openhermes 9,271 pairs ~5.2M tok   (budget 5.175M - BUDGET REACHED)
+          codealpaca 15,434 pairs ~1.8M tok   (budget 4.600M - DATA EXHAUSTED)
+                                    -------
+                                    7,255,471 estimated, 6,403,366 actually written
+
+    Two sources had more to give and were cut off: openhermes was stopped by
+    its 45% budget at 5.2M tokens even though its dataset has a million rows,
+    and the 4.6M that codealpaca could not supply went nowhere.
+
+    THE FIX: after the nominal pass, the UNFILLED budget is REDISTRIBUTED to
+    the sources that still have data, weighted by the same shares, in
+    successive rounds until the target is met or no source can yield more.
+    A redistributed pass RE-OPENS the source and RESUMES after the rows the
+    previous pass consumed, so no pair is emitted twice.
+
+    The result is that the yield is `min(target, what the sources can
+    actually supply)` - monotonic, and independent of how the target is
+    split between the sources.
     """
     shares = dict(source_shares or SOURCE_SHARES)
     got = 0
@@ -134,9 +180,13 @@ def iter_dataset(max_docs: int | None = None,
     # cut short and the mix would shift again.
     #
     # The caps are still finite (that was the OOM fix) - they are just
-    # sized to the actual target.
-    MAX_SCAN_ROWS = 200_000
-    MAX_TOTAL_SCAN = 500_000
+    # sized to the actual target. The REDISTRIBUTION passes need room too:
+    # openhermes passes the code filter on only ~4.6% of the rows it
+    # scans, so filling 4.2M extra tokens costs ~165k more rows.
+    MAX_SCAN_ROWS = 600_000
+    MAX_TOTAL_SCAN = 1_500_000
+    # how many redistribution rounds to try before giving up
+    MAX_REDISTRIBUTE_ROUNDS = 4
 
     # A ZERO TOKEN BUDGET MEANS "NOTHING", regardless of whether a
     # tokenizer was supplied. This matters because the budget check used
@@ -147,62 +197,143 @@ def iter_dataset(max_docs: int | None = None,
     if want_tokens is not None and want_tokens <= 0:
         return
 
-    for name, cfg, split_key, tag in SPECS:
-        budget = None
-        if want_tokens is not None:
-            budget = int(want_tokens * shares.get(tag, 0.0))
-            if budget <= 0:
-                continue
+    # per-source resume state, for the redistribution passes
+    state: dict[str, dict] = {tag: {"rows": 0, "yielded": 0, "tokens": 0,
+                                    "exhausted": False}
+                              for *_s, tag in SPECS}
+    total_rows = 0
+
+    def _scan_source(name, cfg, split_key, tag, budget):
+        """Yield pairs from ONE source.
+
+        `budget` is the ADDITIONAL token allowance for THIS call.
+        The source is RE-OPENED and RESUMED after the rows a previous call
+        consumed, so the redistribution passes continue the same stream
+        instead of re-emitting the same pairs.
+        """
+        nonlocal real_yielded, got, total_rows
+        st = state[tag]
+        if st["exhausted"]:
+            return
         try:
             from datasets import load_dataset
             ds = load_dataset(name, cfg, split="train", streaming=True)
         except Exception:
-            continue
+            st["exhausted"] = True
+            return
 
         src_got = 0
         n = 0
-        scanned = 0
+        seen = 0
         try:
             for ex in ds:
-                scanned += 1
-                if scanned > MAX_SCAN_ROWS:
-                    break
-                if real_yielded + scanned > MAX_TOTAL_SCAN:
+                seen += 1
+                total_rows += 1
+                if total_rows > MAX_TOTAL_SCAN:
+                    return
+                if seen <= st["rows"]:
+                    continue          # RESUME: a previous pass used this row
+                if seen > MAX_SCAN_ROWS:
+                    st["exhausted"] = True   # the per-source cap is absolute
                     break
                 # category filter for OpenHermes (keeps only the code slice)
                 if tag == "openhermes":
                     cat = (ex.get("category") or "").lower()
                     if cat and cat not in OPENHERMES_CATEGORIES:
+                        st["rows"] = seen
                         continue
                 p, c = _extract(ex, split_key)
                 if not p or not c:
+                    st["rows"] = seen
                     continue
                 if min_code_frac > 0 and not _looks_like_code(c, min_code_frac):
+                    st["rows"] = seen
                     continue
-                yield p, c, tag
-                n += 1
+                # the token count: use the tokenizer if we have one,
+                # otherwise estimate from the character length. Without
+                # the estimate, a caller with want_tokens but no tok
+                # would NEVER terminate on the token budget.
+                #
+                # `cost` (when given) is the number of tokens the pair
+                # will ACTUALLY contribute to the shards - the builder
+                # passes the real fit_pair, so an over-long pair is
+                # counted after its prompt has been trimmed, and a pair
+                # that is dropped entirely counts ZERO.
+                if cost is not None:
+                    t = cost(format_pair(p, c))
+                elif tok is not None:
+                    t = len(tok.encode(format_pair(p, c)).ids) + 1
+                else:
+                    t = len(txt_of(p, c)) // 3 + 1
+                src_got += t
+                st["rows"] = seen
+                st["yielded"] += 1
+                st["tokens"] += t
+                got += t
                 real_yielded += 1
+                n += 1
+                yield p, c, tag
                 if max_docs is not None and real_yielded >= max_docs:
                     return
-                if want_tokens is not None:
-                    # the token count: use the tokenizer if we have one,
-                    # otherwise estimate from the character length. Without
-                    # the estimate, a caller with want_tokens but no tok
-                    # would NEVER terminate on the token budget.
-                    if tok is not None:
-                        t = len(tok.encode(format_pair(p, c)).ids) + 1
-                    else:
-                        t = len(txt_of(p, c)) // 3 + 1
-                    got += t
-                    src_got += t
-                    if budget is not None and src_got >= budget:
-                        break
-                    if got >= want_tokens:
-                        return
+                if want_tokens is not None and got >= want_tokens:
+                    return
+                if budget is not None and src_got >= budget:
+                    return
+            else:
+                # the stream ENDED: this source has no more data
+                st["exhausted"] = True
         except Exception:
             pass
-        if n > 0:
-            continue          # NEXT SOURCE - do not stop at the first one
+        st["rows"] = max(st["rows"], seen)
+
+    # ---- PASS 1: the nominal per-source budgets ------------------------
+    for spec in SPECS:
+        name, cfg, split_key, tag = spec
+        budget = None
+        if want_tokens is not None:
+            budget = int(want_tokens * shares.get(tag, 0.0))
+            if budget <= 0:
+                continue
+        yield from _scan_source(name, cfg, split_key, tag, budget)
+        # `max_docs` must stop the WHOLE generator, not just this source -
+        # otherwise the fallback generator runs afterwards and the caller
+        # gets MORE pairs than it asked for. (Caught by
+        # runs/_validate_instruction_budget_fix.py, T8.)
+        if max_docs is not None and real_yielded >= max_docs:
+            return
+        if want_tokens is not None and got >= want_tokens:
+            return
+
+    # ---- PASS 2+: REDISTRIBUTE THE UNFILLED BUDGET ---------------------
+    #
+    # A source that has more data but was cut off by its nominal budget
+    # releases the rest to the sources that are still hungry.
+    if want_tokens is None or got >= want_tokens:
+        pass
+    else:
+        for _round in range(MAX_REDISTRIBUTE_ROUNDS):
+            remaining = want_tokens - got
+            if remaining <= 0:
+                break
+            live = [s for s in SPECS if not state[s[3]]["exhausted"]]
+            if not live:
+                break
+            share_sum = sum(shares.get(s[3], 0.0) for s in live) or 1.0
+            progressed = False
+            for name, cfg, split_key, tag in live:
+                if got >= want_tokens:
+                    break
+                budget = int(remaining * shares.get(tag, 0.0) / share_sum)
+                if budget <= 0:
+                    continue
+                before = got
+                yield from _scan_source(name, cfg, split_key, tag, budget)
+                if got > before:
+                    progressed = True
+                if max_docs is not None and real_yielded >= max_docs:
+                    return
+            if not progressed:
+                break      # no source can give anything more
 
     # only reach here if every real source failed or was skipped
     #
@@ -351,6 +482,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -776,7 +908,17 @@ def build_digit_atom_tokenizer(sample: list[str], vocab: int, out: Path):
     offenders = []
     for token in tok.get_vocab():
         plain = token.replace("\u0120", " ").replace("\u010a", "\n")
-        if sum(1 for c in plain if c.isdigit()) >= 2:
+        # ASCII digits ONLY. str.isdigit() is also True for Unicode No-category
+        # chars (superscripts 1,2,3), and in ByteLevel those glyphs are the
+        # LATIN-1 RENDERING OF UTF-8 CONTINUATION BYTES - so a token with no
+        # digits at all in the source text (e.g. a prime sign) looks like a
+        # 2-digit token. That false positive killed the Kaggle build with
+        # "DIGIT-ATOM VERIFY FAILED: 4 tokens contain 2+ digits".
+        # ASCII digits are the only glyphs that are themselves (byte 0x30-0x39
+        # is never a UTF-8 continuation byte), so counting them counts the
+        # digits actually present in the text. The splitter above isolates
+        # every Nd digit, so no token can hold two ASCII digits.
+        if sum(1 for c in plain if c in "0123456789") >= 2:
             offenders.append(token)
     if offenders:
         raise SystemExit(f"DIGIT-ATOM VERIFY FAILED: {len(offenders)} tokens "
@@ -1068,23 +1210,47 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
         src_counts: dict[str, int] = {}
         approx_tokens = 0
         code_sum = 0.0
+
+        # THE BUDGET IS COUNTED IN WRITTEN TOKENS, NOT RAW TOKENS.
+        #
+        # `fit_pair` trims an over-long pair's PROMPT so the whole thing
+        # fits the 1024-token window, and DROPS a pair whose completion
+        # alone cannot fit. So the raw token count of a pair is NOT what
+        # it contributes to the shards. MEASURED on the real build of
+        # 2026-11-28: the raw estimate was 7,255,471 and the shards held
+        # 6,403,366 - a 12% over-estimate, which made the target
+        # unreachable by construction.
+        #
+        # Counting the real `fit_pair` output makes the target mean the
+        # same thing on both sides of the build.
+        def _pair_cost(txt: str) -> int:
+            ids = fit_pair(txt, tok, eos, mix.seq)
+            return 0 if ids is None else len(ids) + 1
+
         # iter_dataset uses ALL THREE real sources with PER-SOURCE TOKEN
         # BUDGETS (so a huge source cannot crowd out a small important
         # one), an OpenHermes category filter (coding only), and a
         # code-line filter. The old version returned after the first source
         # that yielded, which produced a 50x shortfall (3.6M tokens for a
         # 180M share).
+        #
+        # The budgets were also INDEPENDENT of each other, so a source
+        # that ran out of data left its budget unspent and the yield was
+        # NOT MONOTONIC in the target (180M target -> 12.42M tokens;
+        # 11.5M target -> 7.26M tokens). The loader now REDISTRIBUTES the
+        # unspent budget to the sources that still have data.
         with open(pairs_path, "w", encoding="utf-8") as pf:
             for prompt, completion, tag in iter_dataset(
                     want_tokens=want_instr_tokens, tok=tok,
-                    min_code_frac=mix.instruction_code_filter):
+                    min_code_frac=mix.instruction_code_filter,
+                    cost=_pair_cost):
                 txt = format_pair(prompt, completion)
                 pf.write(json.dumps({"t": tag, "x": txt},
                                     ensure_ascii=False) + "\n")
                 n_pairs += 1
                 src_counts[tag] = src_counts.get(tag, 0) + 1
                 code_sum += code_line_fraction(completion)
-                approx_tokens += len(tok.encode(txt).ids) + 1
+                approx_tokens += _pair_cost(txt)
                 if n_pairs % 20_000 == 0:
                     log(f"    instructions: {n_pairs:,} "
                         f"(~{approx_tokens:,} tok)")
@@ -1100,29 +1266,102 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
     # ---- 4. per-source shards ------------------------------------------
     log("[4/6] per-source shards")
 
-    # instructions: write directly (no dedup needed, pairs are distinct)
+    # ---- the instructions split ------------------------------------------
+    #
+    # THE OLD CODE SAID: "instructions: write directly (no dedup needed,
+    # pairs are distinct)". THAT ASSUMPTION WAS FALSE, AND IT WAS THE
+    # SOURCE OF A REAL TRAIN/EVAL LEAK.
+    #
+    # WHAT IS ACTUALLY IN THE FILE (measured on the real 49,178-pair build,
+    # 2026-11-28):
+    #
+    #   * The same TASK appears in TWO source datasets. OpenHermes appends
+    #     a "\nPLAINFORMAT" suffix to its prompts; CodeAlpaca does not. So
+    #     the two copies of one task differ by that suffix and by however
+    #     much trailing material each answer carries.
+    #   * The pairs are NOT byte-identical (49,178 of 49,178 are unique),
+    #     so exact-pair dedup does nothing.
+    #   * The 64-gram leak guard was PHASE-SENSITIVE. It samples gram
+    #     starts at offsets 0, 8, 16, ... in each candidate, so two copies
+    #     of the same content that start at different offsets share almost
+    #     no grams: the shared content was INVISIBLE to the guard even
+    #     though it is a 256-token CONTIGUOUS block - exactly what the leak
+    #     detector finds in the train blob. MEASURED: an order-independent
+    #     version of that guard caught 2 of the 3 known leaks and still
+    #     left one behind.
+    #   * Grouping by the EXACT prompt text also failed, because of the
+    #     "\nPLAINFORMAT" suffix. MEASURED: 3 of 40 eval windows still
+    #     leaked.
+    #
+    # THE FIX (validated offline on the real pairs file before it was
+    # written here - runs/_validate_leak_fix3.py):
+    #   Group by a NORMALISED PROMPT KEY (the format artifact stripped,
+    #   whitespace collapsed, case folded) and by a normalised COMPLETION
+    #   PREFIX key. If ANY member of a group is a train member, the WHOLE
+    #   group goes to train. The eval side is the scarce resource, and a
+    #   duplicated task must never appear on both sides of the split.
+    #
+    #   MEASURED on the real file: 85 eval candidates moved to train, 899
+    #   eval pairs kept, and then
+    #       random 256-token sweep over the eval shard ....... 0/40 leaks
+    #       scattered-window sweep ............................ 0 leaks
+    #       EVERY eval window indexed against EVERY train window
+    #         (exact, no sampling) ......................... 0 leaks
     itr = ShardWriter(out_dir, "instructions.train")
     iev = ShardWriter(out_dir, "instructions.eval")
     n_instr = 0
     n_dropped = 0
     n_instr_rejected = 0
     stride = max(2, int(1 / mix.eval_frac))
-    # the same token-level leak guard the prose sources use
-    train_grams: set[int] = set()
-    gram_k = 64
 
-    def grams(ids):
-        if len(ids) < gram_k:
-            return set()
-        return {hash(tuple(ids[i:i + gram_k]))
-                for i in range(0, len(ids) - gram_k + 1, 8)}
+    def _split_text(txt: str) -> tuple[str, str]:
+        body = txt
+        if body.startswith("### Instruction:\n"):
+            body = body[len("### Instruction:\n"):]
+        if "\n### Response:\n" in body:
+            return body.split("\n### Response:\n", 1)
+        return body, ""
 
-    def overlap_frac(ids):
-        g = grams(ids)
-        if not g or not train_grams:
-            return 0.0
-        return sum(1 for x in g if x in train_grams) / len(g)
+    def _norm(s: str) -> str:
+        return re.sub(r"\s+", " ", s).strip().lower()
 
+    # the dataset-specific format artifacts that two sources use for the
+    # SAME task (OpenHermes writes PLAINFORMAT, CodeAlpaca does not)
+    _artifact = re.compile(r"(?:\s*\n?\s*plain(?:text|format))+$", re.I)
+
+    def _pkey(p: str) -> str:
+        return _norm(_artifact.sub("", p))
+
+    def _ckey(c: str) -> str:
+        return _norm(c)[:512]
+
+    # ---- PASS 1: the group membership of EVERY pair in the file --------
+    # This pass is TEXT-ONLY (no tokenization), so it is cheap.
+    p_splits: dict[str, set[str]] = {}
+    c_splits: dict[str, set[str]] = {}
+    with open(pairs_path, "r", encoding="utf-8") as pf:
+        for i, line in enumerate(pf):
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            pos = i % stride
+            if pos == 1:
+                continue              # the skipped neighbour
+            sp = "eval" if pos == 0 else "train"
+            _p, _c = _split_text(rec.get("x", ""))
+            pk = _pkey(_p)
+            ck = _ckey(_c)
+            p_splits.setdefault(pk, set()).add(sp)
+            c_splits.setdefault(ck, set()).add(sp)
+    p_to_train = {k for k, v in p_splits.items() if "train" in v}
+    c_to_train = {k for k, v in c_splits.items() if "train" in v}
+    log(f"  instructions: {len(p_splits):,} prompt groups, "
+        f"{len(p_splits) - len(p_to_train):,} eval-only; "
+        f"{len(c_splits):,} completion groups, "
+        f"{len(c_splits) - len(c_to_train):,} eval-only")
+
+    # ---- PASS 2: write the shards --------------------------------------
     # read the pairs back from the JSONL file (one at a time, so RAM stays
     # flat) and tokenize them into the instruction shards
     with open(pairs_path, "r", encoding="utf-8") as pf:
@@ -1133,30 +1372,29 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
                 n_dropped += 1
                 continue
             txt = rec.get("x", "")
+            pos = i % stride
+            if pos == 1:
+                continue          # SKIP the neighbour - prevents proximity leak
+            _p, _c = _split_text(txt)
+            pk = _pkey(_p)
+            ck = _ckey(_c)
+            is_eval = (pos == 0)
+            if is_eval and (pk in p_to_train or ck in c_to_train):
+                # this task (or this answer) also exists on the train side
+                # -> the WHOLE group goes to train. Eval is scarce; a
+                # duplicated task must never be on both sides.
+                n_instr_rejected += 1
+                is_eval = False
             ids = fit_pair(txt, tok, eos, mix.seq)
             if ids is None:
                 n_dropped += 1
                 continue
-            pos = i % stride
-            if pos == 0:
-                is_eval = True
-            elif pos == 1:
-                continue      # SKIP the neighbour - prevents proximity leak
-            else:
-                is_eval = False
-            if is_eval:
-                ov = overlap_frac(ids)
-                if ov > 0.20:
-                    n_instr_rejected += 1
-                    is_eval = False
-            if not is_eval:
-                train_grams.update(grams(ids))
             (iev if is_eval else itr).add(ids, eos)
             n_instr += len(ids) + 1
     n_it = itr.join(out_dir / "shard_instructions_train_u16.bin")
     n_ie = iev.join(out_dir / "shard_instructions_eval_u16.bin")
     log(f"  instructions: {n_instr:,} tok (train {n_it:,}, eval {n_ie:,}, "
-        f"dropped-too-long {n_dropped:,}, eval-rejected {n_instr_rejected:,})")
+        f"dropped-too-long {n_dropped:,}, eval-moved-to-train {n_instr_rejected:,})")
     stats.append({"source": "instructions", "tokens": n_instr,
                   "train": n_it, "eval": n_ie, "docs": n_pairs,
                   "dropped_too_long": n_dropped,
@@ -1271,22 +1509,49 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
                  if v["near_ratio"] > mix.max_near_ratio]
 
     # LEAK CHECK across shards: eval shard bytes must not appear in train
+    #
+    # THIS CHECK USED TO BE WORTHLESS. It took the LAST 131,072 bytes of
+    # the eval shard and searched for that ONE CONTIGUOUS run inside the
+    # train blob. A leak that is SCATTERED through the shard - which is
+    # exactly what a duplicated pair produces - is invisible to it. On the
+    # real instructions build it reported `leak_found: false` while 3 of
+    # 40 random 256-token eval windows were found verbatim in the train
+    # shard.
+    #
+    # Now it probes SCATTERED windows across the whole eval shard. The
+    # probe count is modest because the search is O(train blob) per window,
+    # but it is deterministic (a fixed stride) so the gate does not depend
+    # on a lucky draw.
     leak_found = False
     leak_detail = ""
+    leak_probes = 0
     try:
         for s in stats:
             ep = out_dir / f"shard_{s['source']}_eval_u16.bin"
             tp = out_dir / f"shard_{s['source']}_train_u16.bin"
             if not ep.exists() or not tp.exists():
                 continue
-            with ep.open("rb") as fe:
-                fe.seek(max(0, ep.stat().st_size - 131_072))
-                tail = fe.read()
+            ev_n = ep.stat().st_size // 2
+            if ev_n < 1024:
+                continue
             with tp.open("rb") as ft:
                 blob = ft.read()
-            if tail and tail in blob:
-                leak_found = True
-                leak_detail = s["source"]
+            with ep.open("rb") as fe:
+                step = max(1, ev_n // 40)          # 40 scattered probes
+                for k in range(40):
+                    off = (k * step) * 2
+                    if off + 512 > ep.stat().st_size:
+                        break
+                    fe.seek(off)
+                    win = fe.read(512)             # 256 u16 tokens
+                    leak_probes += 1
+                    if win and win in blob:
+                        leak_found = True
+                        leak_detail = f"{s['source']} (window at token {off // 2})"
+                        log(f"  LEAK: eval window of {s['source']} at token "
+                            f"{off // 2} is present in the train shard")
+                        break
+            if leak_found:
                 break
     except Exception as e:
         log(f"  leak check error: {e}")
@@ -1327,6 +1592,18 @@ def build(mix: Mix, out_dir: Path, target: int, smoke: bool = False,
         "max_near_ratio_allowed": mix.max_near_ratio,
         "leak_found": leak_found,
         "leak_source": leak_detail,
+        # HOW MANY scattered windows the leak detector actually probed.
+        #
+        # This field is a STALENESS MARKER. The old detector probed ONE
+        # contiguous 128 KB tail and wrote `leak_found: false` into every
+        # manifest - a leak was invisible to it. A manifest that carries
+        # this field was produced by the strong detector; a manifest
+        # WITHOUT it was produced by the weak one, and its `leak_found:
+        # false` means nothing. scripts/pipeline_runner.py REJECTS a
+        # manifest with no `leak_probe_windows`, so a stale dataset cannot
+        # pass the pipeline's own verification.
+        "leak_probe_windows": leak_probes,
+        "leak_detector": "scattered-256-token-windows/40",
         "sources_over_exact_gate": over_exact,
         "sources_over_near_gate": over_near,
         "source_exact_exemptions": _exempt,
@@ -1594,15 +1871,53 @@ def main(*_a, **_k):
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True, exist_ok=True)
-    _wanted = [f"shard_{SRC}_train_u16.bin", f"shard_{SRC}_eval_u16.bin"]
+
+    # STAGE EVERY SHARD, AND CONCATENATE THE TOP-UP.
+    #
+    # BUG FIX (2026-11-28): the old staging list was
+    #     _wanted = [f"shard_{SRC}_train_u16.bin", f"shard_{SRC}_eval_u16.bin"]
+    # but the builder's TOP-UP pass (data/build_v3.py, step 5) writes
+    #     shard_<src>_topup_train_u16.bin
+    # which that list does NOT match. So the top-up shards were counted in
+    # meta.json and silently DROPPED from the dataset.
+    #
+    # MEASURED (the fineweb dataset on Kaggle): meta.json says
+    #     tokens_train 470,349,224   tokens_eval 9,650,912
+    # but the uploaded shard held only
+    #     188,129,794 train tokens + 3,870,844 eval tokens
+    # i.e. 60% of the fineweb corpus was counted and never shipped.
+    #
+    # The fix: stage EVERY shard and concatenate the train shards (and the
+    # eval shards) into the two names the training kernel already knows:
+    #     shard_<src>_train_u16.bin   shard_<src>_eval_u16.bin
+    # u16 token streams concatenate cleanly - it is just a token stream.
+    # The training kernel parses the source name out of the file name, so
+    # "fineweb_topup" must NOT survive as a separate file name.
+    def _stage_group(pattern, out_name):
+        parts = sorted(OUT.glob(pattern))
+        if not parts:
+            return 0
+        dest = stage / out_name
+        with dest.open("wb") as w:
+            for p in parts:
+                with p.open("rb") as r:
+                    while True:
+                        chunk = r.read(1 << 24)
+                        if not chunk:
+                            break
+                        w.write(chunk)
+                print(f"  staged {p.name} -> {out_name} "
+                      f"({p.stat().st_size/1e6:.1f} MB)", flush=True)
+        return dest.stat().st_size
+
     _n = 0
-    for _f in _wanted:
-        _p = OUT / _f
-        if _p.exists():
-            shutil.copyfile(_p, stage / _f)
-            print(f"  staged {_f} ({_p.stat().st_size/1e6:.1f} MB)",
-                  flush=True)
+    for _kind in ("train", "eval"):
+        _out_name = f"shard_{SRC}_{_kind}_u16.bin"
+        _sz = _stage_group(f"shard_*_{_kind}_u16.bin", _out_name)
+        if _sz:
+            print(f"  staged {_out_name} ({_sz/1e6:.1f} MB)", flush=True)
             _n += 1
+    print(f"staged {_n} shard files", flush=True)
     _tok = OUT / "tokenizer-32k-digit.json"
     if _tok.exists():
         shutil.copyfile(_tok, stage / "tokenizer-32k-digit.json")
@@ -1620,7 +1935,20 @@ def main(*_a, **_k):
         "title": f"corpus v3 {SRC} data",
         "id": f"{DATASET_SLUG}-data",
         "licenses": [{"name": "CC0-1.0"}],
-        "isPrivate": True,
+        # PUBLIC, deliberately (was True until 2026-11-28).
+        #
+        # WHY: Kaggle does NOT let a kernel attach another account's PRIVATE
+        # dataset - it DROPS it SILENTLY, and the kernel then fails with
+        # "NO CORPUS SHARDS FOUND under /kaggle/input" or trains on a
+        # partial corpus. MEASURED on the real training arms:
+        #     ARM 1 (main)  found ['drills','fineweb','instructions']  3/6
+        #     ARM 2 (acc1)  found []                                     0/6
+        #     ARM 4 (acc4)  found ['stories']                            1/6
+        # So ARM 1 and ARM 4 trained on DIFFERENT corpora and their
+        # comparison is meaningless. The corpora are derived from public
+        # datasets (fineweb / stacksmol / wikipedia / tinystories) and this
+        # metadata already declares CC0-1.0.
+        "isPrivate": False,
     }, indent=2), encoding="utf-8")
 
     # THE UPLOAD FIX: the kernel's kaggle CLI is 2.0.2 (broken).
@@ -1632,12 +1960,108 @@ def main(*_a, **_k):
     _tokfile = Path("/root/.kaggle/access_token")
     if _tokfile.exists():
         os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
-    r = subprocess.run(["kaggle", "datasets", "create",
-                        "-p", str(stage), "-r", "zip", "--dir-mode", "zip"],
-                       capture_output=True, text=True)
-    print("DATASET_CREATE rc", r.returncode, flush=True)
-    print((r.stdout or "")[-1500:], flush=True)
-    print((r.stderr or "")[-1500:], flush=True)
+
+    # CREATE or VERSION - AND THEN VERIFY.
+    #
+    # WHY (2026-11-28): `kaggle datasets create` on a slug that ALREADY
+    # EXISTS returns rc=0 and DOES NOTHING. It does not error, it does not
+    # warn, it just leaves the old dataset in place. MEASURED on the real
+    # drills rebuild: the kernel staged 192.6 MB of new shards, printed
+    # "DATASET_UPLOAD_RC 0", and the dataset on Kaggle still served the
+    # 2026-11-25 files. A "successful" upload that ships the OLD data.
+    #
+    # So: ask the API whether the dataset exists, use `version` if it does,
+    # and then VERIFY by listing the dataset's files and comparing the size
+    # of the train shard with the size we staged. If the sizes disagree,
+    # print a loud failure - never a silent success.
+    _msg = "corpus v3 rebuild 2026-11-28 (digit-atom fix, all shards staged)"
+
+    def _slug_exists():
+        r = subprocess.run(["kaggle", "datasets", "list", "-m",
+                            "--page-size", "100"],
+                           capture_output=True, text=True)
+        return f"{DATASET_SLUG}-data" in ((r.stdout or "") + (r.stderr or ""))
+
+    _exists = _slug_exists()
+    print(f"  dataset {DATASET_SLUG}-data exists={_exists}", flush=True)
+
+    _attempts = []
+    if _exists:
+        _attempts.append(["kaggle", "datasets", "version", "-p", str(stage),
+                          "-r", "zip", "--dir-mode", "zip", "-m", _msg])
+        _attempts.append(["kaggle", "datasets", "version", "-p", str(stage),
+                          "-r", "zip", "-m", _msg])
+    else:
+        _attempts.append(["kaggle", "datasets", "create", "-p", str(stage),
+                          "-r", "zip", "--dir-mode", "zip"])
+        _attempts.append(["kaggle", "datasets", "create", "-p", str(stage),
+                          "-r", "zip"])
+
+    r = None
+    for _i, _cmd in enumerate(_attempts):
+        print(f"  dataset upload attempt {_i+1}: {' '.join(_cmd[2:4])} ...",
+              flush=True)
+        r = subprocess.run(_cmd, capture_output=True, text=True)
+        print(f"  rc={r.returncode}", flush=True)
+        print((r.stdout or "")[-1200:], flush=True)
+        print((r.stderr or "")[-1200:], flush=True)
+        if r.returncode == 0:
+            break
+        if "already in use" not in (r.stderr or "") + (r.stdout or "")                 and _i == 0:
+            print("  DATASET UPLOAD FAILED (not a duplicate-slug error)",
+                  flush=True)
+            break
+    print("DATASET_UPLOAD_RC", r.returncode if r else -1, flush=True)
+
+    # ---- VERIFY THE UPLOAD ACTUALLY REPLACED THE DATA ------------------
+    #
+    # THE UPLOAD IS ASYNCHRONOUS. `kaggle datasets version` returns rc=0
+    # IMMEDIATELY with "Dataset version is being created. Please check
+    # progress at ..." - the bytes are still uploading. So a single check
+    # right after the command compares the NEW staged size against the OLD
+    # dataset and reports a false "STALE" failure.
+    #
+    # MEASURED (2026-11-28): drills staged 192,629,844 B, the check read
+    # 53,035,128 B (the 11-25 version) one second later, and the kernel
+    # exited 2. The upload was fine; the check was early.
+    #
+    # So: poll until the on-Kaggle size matches the staged size, with a
+    # deadline. A genuine failure still fails - it just fails after the
+    # upload has had time to finish.
+    import time as _time
+    _staged_train = stage / f"shard_{SRC}_train_u16.bin"
+    _want_size = _staged_train.stat().st_size if _staged_train.exists() else 0
+    _got_size = -1
+    _deadline = _time.time() + 900          # 15 min for a ~1 GB upload
+    _last = -1
+    while _time.time() < _deadline:
+        try:
+            r2 = subprocess.run(["kaggle", "datasets", "files",
+                                 f"{DATASET_SLUG}-data", "--format", "json"],
+                                capture_output=True, text=True)
+            _j = (r2.stdout or "")
+            _i0 = _j.find("[")
+            if _i0 >= 0:
+                for _f in json.loads(_j[_i0:]) or []:
+                    if _f.get("name") == f"shard_{SRC}_train_u16.bin":
+                        _got_size = int(_f.get("size", 0))
+        except Exception as e:
+            print(f"  upload verification error: {e}", flush=True)
+        if _got_size == _want_size:
+            break
+        if _got_size != _last:
+            print(f"  ... dataset has {_got_size} B, staged {_want_size} B - "
+                  f"waiting for the upload", flush=True)
+            _last = _got_size
+        _time.sleep(20)
+    print(f"UPLOAD_VERIFY staged={_want_size} on_kaggle={_got_size}",
+          flush=True)
+    if _want_size and _got_size != _want_size:
+        print("UPLOAD_VERIFY FAILED - the dataset does NOT contain the "
+              "shards this build staged. The dataset on Kaggle is STALE.",
+              flush=True)
+        raise SystemExit(2)
+    print("UPLOAD_VERIFY OK", flush=True)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,10 @@ from push_v3_kernels import ACCOUNT_OWNER, PLAN, kag  # noqa: E402
 sys.path.insert(0, str(ROOT / "scripts"))
 from build_v3_kaggle import build_kernel_py  # noqa: E402
 
+# CONSENT: writes to a family account need that owner's explicit agreement.
+# Off unless --i-have-permission is passed to THIS script.
+PERMISSION = "--i-have-permission" in sys.argv
+
 
 def restart(source: str) -> None:
     plan = [p for p in PLAN if p[1] == source]
@@ -52,8 +56,12 @@ def restart(source: str) -> None:
             p.unlink()
 
     print(f"regenerated {kernel} ({kernel.stat().st_size:,} bytes)")
+    # CONSENT: a push is a WRITE. This script used to hardcode
+    # permission=True, which made the gate in scripts/kag.py a no-op for
+    # every caller. The write now happens only when the operator passed
+    # --i-have-permission to THIS script.
     rc, out = kag(alias, ["kernels", "push", "-p", str(out_dir)],
-                  permission=True)
+                  permission=PERMISSION)
     ok = "successfully pushed" in out.lower() or "version" in out.lower()
     print(f"  {owner}/{out_dir.name}: {'PUSHED' if ok else 'FAILED'}")
     if not ok:

@@ -38,25 +38,25 @@ OUT.parent.mkdir(parents=True, exist_ok=True)
 
 CORPUS = [
     ("main", "corpus-v3-fineweb"),
-    ("acc1", "corpus-v3-python"),
-    ("acc3", "corpus-v3-wikipedia"),
-    ("acc4", "corpus-v3-stories"),
+    ("main", "corpus-v3-python"),
+    ("main", "corpus-v3-wikipedia"),
+    ("main", "corpus-v3-stories"),
     ("main", "corpus-v3-drills"),
     ("main", "corpus-v3-instructions"),
 ]
 CORPUS_DATASETS = {
-    "fineweb": ("main", "karthikeyanv2k/corpus-v3-fineweb"),
-    "python": ("acc1", "family-acc1/corpus-v3-python"),
-    "wikipedia": ("acc3", "family-acc3/corpus-v3-wikipedia"),
-    "stories": ("acc4", "family-acc4/corpus-v3-stories"),
-    "drills": ("main", "karthikeyanv2k/corpus-v3-drills"),
-    "instructions": ("main", "karthikeyanv2k/corpus-v3-instructions"),
+    "fineweb": ("main", "karthikeyanv2k/corpus-v3-fineweb-data"),
+    "python": ("main", "karthikeyanv2k/corpus-v3-python-data"),
+    "wikipedia": ("main", "karthikeyanv2k/corpus-v3-wikipedia-data"),
+    "stories": ("main", "karthikeyanv2k/corpus-v3-stories-data"),
+    "drills": ("main", "karthikeyanv2k/corpus-v3-drills-data"),
+    "instructions": ("main", "karthikeyanv2k/corpus-v3-instructions-data"),
 }
 ARMS = [
     ("main", "dk-pretrain-s13"),
-    ("acc1", "dk-pretrain-s7331"),
-    ("acc4", "dk-pretrain-seat"),
-    ("acc3", "dk-sft"),
+    ("main", "dk-pretrain-s7331"),
+    ("main", "dk-pretrain-seat"),
+    ("main", "dk-sft"),
 ]
 
 
@@ -69,7 +69,7 @@ def kstatus(alias, owner, slug):
 
 
 def dsets(alias):
-    rc, out = kag(alias, ["datasets", "list", "-m", "--page-size", "100"])
+    rc, out = kag(alias, ["datasets", "list", "-m", "-v", "--page-size", "100"])
     if rc != 0:
         return set()
     r = set()
@@ -132,3 +132,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

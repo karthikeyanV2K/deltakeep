@@ -58,11 +58,13 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from build_train_kernels import CORPUS_DATASETS  # noqa: E402
 
 # The corpus kernels' own slugs (the DATASETS are "<kernel-slug>-data")
+# All six now live on `main` (2026-11-28) - see the note in
+# scripts/build_train_kernels.py::CORPUS_DATASETS.
 CORPUS_KERNEL_SLUGS = {
     "fineweb": "karthikeyanv2k/corpus-v3-fineweb",
-    "python": "family-acc1/corpus-v3-python",
-    "wikipedia": "family-acc3/corpus-v3-wikipedia",
-    "stories": "family-acc4/corpus-v3-stories",
+    "python": "karthikeyanv2k/corpus-v3-python",
+    "wikipedia": "karthikeyanv2k/corpus-v3-wikipedia",
+    "stories": "karthikeyanv2k/corpus-v3-stories",
     "drills": "karthikeyanv2k/corpus-v3-drills",
     "instructions": "karthikeyanv2k/corpus-v3-instructions",
 }

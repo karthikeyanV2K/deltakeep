@@ -26,9 +26,9 @@ sys.path.insert(0, str(HERE))
 
 KERNELS = [
     ("main", "karthikeyanv2k", "corpus-v3-fineweb", "fineweb"),
-    ("acc1", "family-acc1", "corpus-v3-python", "python"),
-    ("acc3", "family-acc3", "corpus-v3-wikipedia", "wikipedia"),
-    ("acc4", "family-acc4", "corpus-v3-stories", "stories"),
+    ("main", "karthikeyanv2k", "corpus-v3-python", "python"),
+    ("main", "karthikeyanv2k", "corpus-v3-wikipedia", "wikipedia"),
+    ("main", "karthikeyanv2k", "corpus-v3-stories", "stories"),
     ("main", "karthikeyanv2k", "corpus-v3-drills", "drills"),
     ("main", "karthikeyanv2k", "corpus-v3-instructions", "instructions"),
 ]

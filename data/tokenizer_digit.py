@@ -48,7 +48,8 @@ from pathlib import Path
 
 
 def count_digits(s: str) -> int:
-    return sum(1 for c in s if c.isdigit())
+    # ASCII only - see the comment in data/build_v3.py::build_digit_atom_tokenizer
+    return sum(1 for c in s if c in "0123456789")
 
 
 def build_tokenizer(sample_texts, vocab_size: int = 32000):
