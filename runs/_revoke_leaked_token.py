@@ -42,6 +42,13 @@ ap.add_argument("--alias", required=True,
                 help="alias of the leaked token: acc3 | acc4 | main")
 ap.add_argument("--include-main", action="store_true",
                 help="allow touching the project's own account")
+ap.add_argument("--token-file", default=None,
+                help="read the token to revoke from THIS file instead of the "
+                     "alias's own file. Use it to rotate safely: install the "
+                     "NEW token in access_token FIRST, then revoke the OLD "
+                     "one from a saved copy. The token must still be one of "
+                     "the known-leaked tokens - this script can never revoke "
+                     "an arbitrary credential.")
 a = ap.parse_args()
 
 # The map is keyed by the raw token literal and valued with the REPLACEMENT
@@ -67,12 +74,30 @@ for fname, alias in FILE_TO_ALIAS.items():
         alias_of[val] = alias
 
 # alias_of maps the token literal -> alias.
-if a.alias not in set(alias_of.values()):
-    print(f"the token file for {a.alias!r} does not hold a leaked token; "
-          f"mapped aliases: {sorted(set(alias_of.values()))}")
-    sys.exit(2)
+if a.token_file:
+    # ROTATION MODE: the token to revoke is in a file of its own, because
+    # the alias's own file may already hold its REPLACEMENT (the new token).
+    src = pathlib.Path(a.token_file).expanduser()
+    if not src.exists():
+        print(f"the token file {src} does not exist")
+        sys.exit(2)
+    token = src.read_text(encoding="utf-8", errors="replace").strip()
+    if token not in LEAKED:
+        print("REFUSING: that token is not one of the known-leaked tokens. "
+              "This script only revokes credentials it has a record of.")
+        sys.exit(2)
+    origin = next((al for t, al in alias_of.items() if t == token), None)
+    if origin is None:
+        origin = f"a saved copy of the {a.alias} token"
+    print(f"reading the token to revoke from {src}")
+    print(f"it is {origin}; the alias's own file may now hold its replacement")
+else:
+    if a.alias not in set(alias_of.values()):
+        print(f"the token file for {a.alias!r} does not hold a leaked token; "
+              f"mapped aliases: {sorted(set(alias_of.values()))}")
+        sys.exit(2)
+    token = next(t for t, al in alias_of.items() if al == a.alias)
 
-token = next(t for t, al in alias_of.items() if al == a.alias)
 if a.alias == "main" and not a.include_main:
     print("REFUSING: the project's own account. Pass --include-main to "
           "override (this token is what the running pipeline uses).")
