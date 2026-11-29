@@ -1,0 +1,110 @@
+[
+  {
+    "source": "fineweb",
+    "slug": "karthikeyanv2k/corpus-v3-fineweb-data",
+    "file": "shard_fineweb_eval_u16.bin",
+    "expected_bytes": 19046092,
+    "actual_bytes": 19046092,
+    "sha256": "9ce62bd218eda98392c2e1c0f41e9f00517335aef78f88b458376bea67fbcc9a",
+    "size_ok": true
+  },
+  {
+    "source": "fineweb",
+    "slug": "karthikeyanv2k/corpus-v3-fineweb-data",
+    "file": "shard_fineweb_train_u16.bin",
+    "expected_bytes": 940955814,
+    "actual_bytes": 940955814,
+    "sha256": "e57003c59530ea75587e81ce15a8742e9e775fba335baf6193f03c7d1eeb8587",
+    "size_ok": true
+  },
+  {
+    "source": "wikipedia",
+    "slug": "karthikeyanv2k/corpus-v3-wikipedia-data",
+    "file": "shard_wikipedia_eval_u16.bin",
+    "expected_bytes": 4767916,
+    "actual_bytes": 4767916,
+    "sha256": "473c3ce61d458db611efdeaa557e81cddb38b58cfd6523b37646ce837adc2ea6",
+    "size_ok": true
+  },
+  {
+    "source": "wikipedia",
+    "slug": "karthikeyanv2k/corpus-v3-wikipedia-data",
+    "file": "shard_wikipedia_train_u16.bin",
+    "expected_bytes": 235233270,
+    "actual_bytes": 235233270,
+    "sha256": "e07d976b32806b116b552af3fae8d10d64ff208cbce60c790ff35f45eadc0254",
+    "size_ok": true
+  },
+  {
+    "source": "stories",
+    "slug": "karthikeyanv2k/corpus-v3-stories-data",
+    "file": "shard_stories_eval_u16.bin",
+    "expected_bytes": 4816994,
+    "actual_bytes": 4816994,
+    "sha256": "d43dac6d1929daddc53c17266f9645c1ff28be75ceeb1e6548e5b0dec5e52bba",
+    "size_ok": true
+  },
+  {
+    "source": "stories",
+    "slug": "karthikeyanv2k/corpus-v3-stories-data",
+    "file": "shard_stories_train_u16.bin",
+    "expected_bytes": 235183176,
+    "actual_bytes": 235183176,
+    "sha256": "8e1ed9a559e1b2286d4c00ffddf53cd975b60546a679a0f0a56fa7fd4bb5e785",
+    "size_ok": true
+  },
+  {
+    "source": "python",
+    "slug": "karthikeyanv2k/corpus-v3-python-data",
+    "file": "shard_python_eval_u16.bin",
+    "expected_bytes": 2010138,
+    "actual_bytes": 2010138,
+    "sha256": "29286778d1f1452faa20998edbb8f86ca2ee676cb7247a3c290121942985d80e",
+    "size_ok": true
+  },
+  {
+    "source": "python",
+    "slug": "karthikeyanv2k/corpus-v3-python-data",
+    "file": "shard_python_train_u16.bin",
+    "expected_bytes": 97991856,
+    "actual_bytes": 97991856,
+    "sha256": "9df283103e749c4580dd7e787523dedf1bdb125fe171d2125f7e55f7e79097ce",
+    "size_ok": true
+  },
+  {
+    "source": "drills",
+    "slug": "karthikeyanv2k/corpus-v3-drills-data",
+    "file": "shard_drills_eval_u16.bin",
+    "expected_bytes": 1045570,
+    "actual_bytes": 1045570,
+    "sha256": "ffb8a91854236631282c6c41cc8c9add74871278f8369920ddc8632308d36867",
+    "size_ok": true
+  },
+  {
+    "source": "drills",
+    "slug": "karthikeyanv2k/corpus-v3-drills-data",
+    "file": "shard_drills_train_u16.bin",
+    "expected_bytes": 50253410,
+    "actual_bytes": 50253410,
+    "sha256": "3b0478ae6bc85c8b36dd27cae267238f870bef76c9379b6fd341b6615bf348e4",
+    "size_ok": true
+  },
+  {
+    "source": "instructions",
+    "slug": "karthikeyanv2k/corpus-v3-instructions-data",
+    "file": "shard_instructions_eval_u16.bin",
+    "expected_bytes": 388960,
+    "actual_bytes": 388960,
+    "sha256": "f88fc477ea0dde8223739e8b565c58eaf886ed29615622e1f64065541332c83b",
+    "size_ok": true
+  },
+  {
+    "source": "instructions",
+    "slug": "karthikeyanv2k/corpus-v3-instructions-data",
+    "file": "shard_instructions_train_u16.bin",
+    "expected_bytes": 22168512,
+    "actual_bytes": 22168512,
+    "sha256": "afbaab4cab1a96ccac3623a3c1cfd25a5c04e924531be997c153041285d99663",
+    "size_ok": true
+  }
+]

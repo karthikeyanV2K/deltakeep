@@ -1,0 +1,188 @@
+  G0k kaggle cli: /usr/local/bin/kaggle
+params = 94.9M (tied head, was 120.5M untied)
+attn layers = [2, 4, 7, 9, 11] (RoPE w512), retention = 7 (delta-rule chunk128)
+forward OK (1, 256, 32000), states 12 x (1, 12, 64, 64)
+16:19:37 corpus sources found: ['drills', 'fineweb', 'instructions', 'python', 'stories', 'wikipedia']
+16:19:37 tokenizer: /kaggle/input/corpus-v3-python-data/tokenizer-32k-digit.json
+16:19:37   G0d digit-atom: PASS (0 offenders, vocab 32000)
+16:19:37 [pretrain] budget 178,416,000 -> placed 178,414,592 -> 5,444 steps
+16:19:37     fineweb            81,262,592 (45.5%)
+16:19:37     drills             25,125,888 (14.1%)
+16:19:37     python             20,314,112 (11.4%)
+16:19:37     wikipedia          20,314,112 (11.4%)
+16:19:37     stories            20,314,112 (11.4%)
+16:19:37     instructions       11,083,776 (6.2%)
+16:19:39 [pretrain] cuda | 96M | params 94.9M | seat=False | seed=13
+16:19:39   DataParallel across 2 GPUs
+16:19:44   seq=1024 b=8 accum=4 eff=32768 tok/step | LR 3.0e-05 -> 3.0e-05 warmup=272
+16:19:44   corpus mix: {"fineweb": 0.4555, "python": 0.1139, "wikipedia": 0.1139, "instructions": 0.0621, "stories": 0.1139, "drills": 0.1408}
+16:20:15   step 10/5444 loss 10.4821 lr 1.21e-06 10756 tok/s vram 1.70GB
+16:20:42   step 20/5444 loss 10.4200 lr 2.32e-06 12132 tok/s vram 1.70GB
+16:21:09   step 30/5444 loss 10.2932 lr 3.42e-06 11835 tok/s vram 1.70GB
+16:21:36   step 40/5444 loss 10.0440 lr 4.52e-06 12114 tok/s vram 1.70GB
+16:22:03   step 50/5444 loss 9.7924 lr 5.63e-06 12139 tok/s vram 1.70GB
+16:22:30   step 60/5444 loss 9.4735 lr 6.73e-06 12056 tok/s vram 1.70GB
+16:22:58   step 70/5444 loss 9.1969 lr 7.83e-06 12090 tok/s vram 1.70GB
+16:23:25   step 80/5444 loss 8.9147 lr 8.93e-06 12033 tok/s vram 1.70GB
+16:23:52   step 90/5444 loss 8.6478 lr 1.00e-05 12119 tok/s vram 1.70GB
+16:24:19   step 100/5444 loss 8.4209 lr 1.11e-05 12077 tok/s vram 1.70GB
+16:24:46   step 110/5444 loss 8.3874 lr 1.22e-05 12110 tok/s vram 1.70GB
+16:25:13   step 120/5444 loss 8.3289 lr 1.33e-05 12069 tok/s vram 1.70GB
+16:25:40   step 130/5444 loss 8.3228 lr 1.44e-05 12100 tok/s vram 1.70GB
+16:26:07   step 140/5444 loss 8.1902 lr 1.56e-05 12139 tok/s vram 1.70GB
+16:26:34   step 150/5444 loss 8.1145 lr 1.67e-05 12083 tok/s vram 1.70GB
+16:27:01   step 160/5444 loss 7.9417 lr 1.78e-05 12124 tok/s vram 1.70GB
+16:27:28   step 170/5444 loss 7.7839 lr 1.89e-05 12136 tok/s vram 1.70GB
+16:27:55   step 180/5444 loss 7.6838 lr 2.00e-05 12116 tok/s vram 1.70GB
+16:28:22   step 190/5444 loss 7.7015 lr 2.11e-05 12141 tok/s vram 1.70GB
+16:28:49   step 200/5444 loss 7.5486 lr 2.22e-05 12121 tok/s vram 1.70GB
+16:29:16   step 210/5444 loss 7.5200 lr 2.33e-05 12172 tok/s vram 1.70GB
+16:29:43   step 220/5444 loss 7.4258 lr 2.44e-05 12112 tok/s vram 1.70GB
+16:30:10   step 230/5444 loss 7.3560 lr 2.55e-05 12132 tok/s vram 1.70GB
+16:30:37   step 240/5444 loss 7.2475 lr 2.66e-05 12153 tok/s vram 1.70GB
+16:31:04   step 250/5444 loss 7.1704 lr 2.77e-05 12108 tok/s vram 1.70GB
+16:31:07   ckpt saved step_250.pt
+16:31:34   step 260/5444 loss 7.0559 lr 2.88e-05 11222 tok/s vram 1.70GB
+16:32:01   step 270/5444 loss 6.9272 lr 2.99e-05 12120 tok/s vram 1.70GB
+16:32:28   step 280/5444 loss 6.7583 lr 3.00e-05 12118 tok/s vram 1.70GB
+16:32:55   step 290/5444 loss 6.7417 lr 3.00e-05 12183 tok/s vram 1.70GB
+16:33:22   step 300/5444 loss 6.7555 lr 3.00e-05 12124 tok/s vram 1.70GB
+16:33:49   step 310/5444 loss 6.7681 lr 3.00e-05 12154 tok/s vram 1.70GB
+16:34:16   step 320/5444 loss 6.7389 lr 3.00e-05 12161 tok/s vram 1.70GB
+16:34:43   step 330/5444 loss 6.6922 lr 3.00e-05 12118 tok/s vram 1.70GB
+16:35:10   step 340/5444 loss 6.6161 lr 3.00e-05 12161 tok/s vram 1.70GB
+16:35:37   step 350/5444 loss 6.4692 lr 3.00e-05 12127 tok/s vram 1.70GB
+16:36:04   step 360/5444 loss 6.4679 lr 3.00e-05 12125 tok/s vram 1.70GB
+16:36:31   step 370/5444 loss 6.4328 lr 3.00e-05 12153 tok/s vram 1.70GB
+16:36:58   step 380/5444 loss 6.3585 lr 3.00e-05 12095 tok/s vram 1.70GB
+16:37:25   step 390/5444 loss 6.2792 lr 3.00e-05 12154 tok/s vram 1.70GB
+16:37:52   step 400/5444 loss 6.1807 lr 3.00e-05 12153 tok/s vram 1.70GB
+16:38:18   step 410/5444 loss 6.1407 lr 3.00e-05 12195 tok/s vram 1.70GB
+16:38:46   step 420/5444 loss 6.0329 lr 3.00e-05 12092 tok/s vram 1.70GB
+16:39:13   step 430/5444 loss 6.1291 lr 3.00e-05 12136 tok/s vram 1.70GB
+16:39:40   step 440/5444 loss 6.1398 lr 3.00e-05 12139 tok/s vram 1.70GB
+16:40:07   step 450/5444 loss 6.0215 lr 3.00e-05 12116 tok/s vram 1.70GB
+16:40:34   step 460/5444 loss 6.0291 lr 3.00e-05 12144 tok/s vram 1.70GB
+16:41:01   step 470/5444 loss 6.0057 lr 3.00e-05 12159 tok/s vram 1.70GB
+16:41:28   step 480/5444 loss 6.0164 lr 3.00e-05 12122 tok/s vram 1.70GB
+16:41:55   step 490/5444 loss 6.0609 lr 3.00e-05 12139 tok/s vram 1.70GB
+16:42:22   step 500/5444 loss 6.0676 lr 3.00e-05 12145 tok/s vram 1.70GB
+16:42:24   ckpt saved step_500.pt
+16:42:51   step 510/5444 loss 6.0681 lr 3.00e-05 11081 tok/s vram 1.70GB
+16:43:18   step 520/5444 loss 6.1807 lr 3.00e-05 12029 tok/s vram 1.70GB
+16:43:45   step 530/5444 loss 6.0998 lr 3.00e-05 12125 tok/s vram 1.70GB
+16:44:12   step 540/5444 loss 5.9862 lr 3.00e-05 12140 tok/s vram 1.70GB
+16:44:39   step 550/5444 loss 5.9588 lr 3.00e-05 12107 tok/s vram 1.70GB
+16:45:06   step 560/5444 loss 5.9145 lr 3.00e-05 12154 tok/s vram 1.70GB
+16:45:33   step 570/5444 loss 5.8233 lr 3.00e-05 12129 tok/s vram 1.70GB
+16:46:00   step 580/5444 loss 5.9004 lr 3.00e-05 12195 tok/s vram 1.70GB
+16:46:27   step 590/5444 loss 5.9865 lr 3.00e-05 12164 tok/s vram 1.70GB
+16:46:54   step 600/5444 loss 5.9355 lr 3.00e-05 12093 tok/s vram 1.70GB
+16:47:21   step 610/5444 loss 5.8720 lr 3.00e-05 12145 tok/s vram 1.70GB
+16:47:48   step 620/5444 loss 5.8583 lr 3.00e-05 12169 tok/s vram 1.70GB
+16:48:15   step 630/5444 loss 5.8724 lr 3.00e-05 12181 tok/s vram 1.70GB
+16:48:42   step 640/5444 loss 5.8891 lr 3.00e-05 12081 tok/s vram 1.70GB
+16:49:09   step 650/5444 loss 5.9500 lr 3.00e-05 12184 tok/s vram 1.70GB
+16:49:36   step 660/5444 loss 6.0079 lr 3.00e-05 12153 tok/s vram 1.70GB
+16:50:03   step 670/5444 loss 6.0810 lr 3.00e-05 12111 tok/s vram 1.70GB
+16:50:30   step 680/5444 loss 6.0770 lr 3.00e-05 12150 tok/s vram 1.70GB
+16:50:57   step 690/5444 loss 6.1159 lr 3.00e-05 12146 tok/s vram 1.70GB
+16:51:24   step 700/5444 loss 6.0495 lr 3.00e-05 12133 tok/s vram 1.70GB
+16:51:51   step 710/5444 loss 6.0408 lr 3.00e-05 12165 tok/s vram 1.70GB
+16:52:18   step 720/5444 loss 6.1372 lr 3.00e-05 12123 tok/s vram 1.70GB
+16:52:45   step 730/5444 loss 6.1776 lr 3.00e-05 12151 tok/s vram 1.70GB
+16:53:12   step 740/5444 loss 6.0874 lr 3.00e-05 12168 tok/s vram 1.70GB
+16:53:39   step 750/5444 loss 6.0882 lr 3.00e-05 12164 tok/s vram 1.70GB
+16:53:41   ckpt saved step_750.pt
+16:54:09   step 760/5444 loss 6.1085 lr 3.00e-05 11002 tok/s vram 1.70GB
+16:54:36   step 770/5444 loss 6.0482 lr 3.00e-05 12065 tok/s vram 1.70GB
+16:55:03   step 780/5444 loss 6.0430 lr 3.00e-05 12130 tok/s vram 1.70GB
+16:55:30   step 790/5444 loss 6.0068 lr 3.00e-05 12072 tok/s vram 1.70GB
+16:55:57   step 800/5444 loss 6.0252 lr 3.00e-05 12102 tok/s vram 1.70GB
+16:56:24   step 810/5444 loss 6.0824 lr 3.00e-05 12124 tok/s vram 1.70GB
+16:56:51   step 820/5444 loss 6.1512 lr 3.00e-05 12092 tok/s vram 1.70GB
+16:57:18   step 830/5444 loss 6.1916 lr 3.00e-05 12073 tok/s vram 1.70GB
+16:57:45   step 840/5444 loss 6.0971 lr 3.00e-05 12141 tok/s vram 1.70GB
+16:58:12   step 850/5444 loss 6.0801 lr 3.00e-05 12141 tok/s vram 1.70GB
+16:58:40   step 860/5444 loss 6.0398 lr 3.00e-05 12067 tok/s vram 1.70GB
+16:59:07   step 870/5444 loss 6.0202 lr 3.00e-05 12125 tok/s vram 1.70GB
+16:59:34   step 880/5444 loss 5.9992 lr 3.00e-05 12143 tok/s vram 1.70GB
+17:00:01   step 890/5444 loss 6.0623 lr 3.00e-05 12097 tok/s vram 1.70GB
+17:00:28   step 900/5444 loss 6.1172 lr 3.00e-05 12147 tok/s vram 1.70GB
+17:00:55   step 910/5444 loss 6.0256 lr 3.00e-05 12124 tok/s vram 1.70GB
+17:01:22   step 920/5444 loss 5.9951 lr 3.00e-05 12092 tok/s vram 1.70GB
+17:01:49   step 930/5444 loss 5.9785 lr 3.00e-05 12090 tok/s vram 1.70GB
+17:02:16   step 940/5444 loss 6.0848 lr 3.00e-05 12129 tok/s vram 1.70GB
+17:02:43   step 950/5444 loss 6.1816 lr 3.00e-05 12118 tok/s vram 1.70GB
+17:03:10   step 960/5444 loss 6.1890 lr 3.00e-05 12110 tok/s vram 1.70GB
+17:03:37   step 970/5444 loss 6.1959 lr 3.00e-05 12116 tok/s vram 1.70GB
+17:04:04   step 980/5444 loss 6.1858 lr 3.00e-05 12140 tok/s vram 1.70GB
+17:04:31   step 990/5444 loss 6.2028 lr 3.00e-05 12109 tok/s vram 1.70GB
+17:04:58   step 1000/5444 loss 6.1354 lr 3.00e-05 12138 tok/s vram 1.70GB
+17:05:01   ckpt saved step_1000.pt
+17:05:28   step 1010/5444 loss 6.1819 lr 3.00e-05 11004 tok/s vram 1.70GB
+17:05:55   step 1020/5444 loss 6.1281 lr 3.00e-05 12088 tok/s vram 1.70GB
+17:06:22   step 1030/5444 loss 6.2745 lr 3.00e-05 12148 tok/s vram 1.70GB
+17:06:49   step 1040/5444 loss 6.2776 lr 3.00e-05 12082 tok/s vram 1.70GB
+17:07:16   step 1050/5444 loss 6.3203 lr 3.00e-05 12119 tok/s vram 1.70GB
+17:07:43   step 1060/5444 loss 6.2221 lr 3.00e-05 12106 tok/s vram 1.70GB
+17:08:10   step 1070/5444 loss 6.3235 lr 3.00e-05 12086 tok/s vram 1.70GB
+17:08:37   step 1080/5444 loss 6.2883 lr 3.00e-05 12147 tok/s vram 1.70GB
+17:09:04   step 1090/5444 loss 6.3189 lr 3.00e-05 12130 tok/s vram 1.70GB
+17:09:31   step 1100/5444 loss 6.2399 lr 3.00e-05 12132 tok/s vram 1.70GB
+17:09:58   step 1110/5444 loss 6.2459 lr 3.00e-05 12094 tok/s vram 1.70GB
+17:10:25   step 1120/5444 loss 6.2673 lr 3.00e-05 12120 tok/s vram 1.70GB
+17:10:52   step 1130/5444 loss 6.2432 lr 3.00e-05 12132 tok/s vram 1.70GB
+17:11:20   step 1140/5444 loss 6.3219 lr 3.00e-05 12078 tok/s vram 1.70GB
+17:11:46   step 1150/5444 loss 6.2678 lr 3.00e-05 12147 tok/s vram 1.70GB
+17:12:14   step 1160/5444 loss 6.3394 lr 3.00e-05 12114 tok/s vram 1.70GB
+17:12:41   step 1170/5444 loss 6.2128 lr 3.00e-05 12139 tok/s vram 1.70GB
+17:13:08   step 1180/5444 loss 6.2014 lr 3.00e-05 12080 tok/s vram 1.70GB
+17:13:35   step 1190/5444 loss 6.3149 lr 3.00e-05 12121 tok/s vram 1.70GB
+17:14:02   step 1200/5444 loss 6.3667 lr 3.00e-05 12127 tok/s vram 1.70GB
+17:14:29   step 1210/5444 loss 6.4281 lr 3.00e-05 12075 tok/s vram 1.70GB
+17:14:56   step 1220/5444 loss 6.4572 lr 3.00e-05 12147 tok/s vram 1.70GB
+17:15:23   step 1230/5444 loss 6.4558 lr 3.00e-05 12139 tok/s vram 1.70GB
+17:15:50   step 1240/5444 loss 6.5865 lr 3.00e-05 12108 tok/s vram 1.70GB
+17:16:17   step 1250/5444 loss 6.6021 lr 3.00e-05 12096 tok/s vram 1.70GB
+17:16:20   ckpt saved step_1250.pt
+17:16:47   step 1260/5444 loss 6.6535 lr 3.00e-05 11070 tok/s vram 1.70GB
+17:17:14   step 1270/5444 loss 6.6201 lr 3.00e-05 12077 tok/s vram 1.70GB
+17:17:41   step 1280/5444 loss 6.6703 lr 3.00e-05 12107 tok/s vram 1.70GB
+17:18:08   step 1290/5444 loss 6.5090 lr 3.00e-05 12124 tok/s vram 1.70GB
+17:18:35   step 1300/5444 loss 6.5488 lr 3.00e-05 12128 tok/s vram 1.70GB
+17:19:02   step 1310/5444 loss 6.4907 lr 3.00e-05 12091 tok/s vram 1.70GB
+17:19:29   step 1320/5444 loss 6.5370 lr 3.00e-05 12121 tok/s vram 1.70GB
+17:19:56   step 1330/5444 loss 6.4978 lr 3.00e-05 12135 tok/s vram 1.70GB
+17:20:23   step 1340/5444 loss 6.5487 lr 3.00e-05 12135 tok/s vram 1.70GB
+17:20:50   step 1350/5444 loss 6.5341 lr 3.00e-05 12089 tok/s vram 1.70GB
+17:21:17   step 1360/5444 loss 6.6583 lr 3.00e-05 12164 tok/s vram 1.70GB
+17:21:44   step 1370/5444 loss 6.6457 lr 3.00e-05 12138 tok/s vram 1.70GB
+17:22:11   step 1380/5444 loss 6.5738 lr 3.00e-05 12079 tok/s vram 1.70GB
+17:22:38   step 1390/5444 loss 6.6340 lr 3.00e-05 12162 tok/s vram 1.70GB
+17:23:05   step 1400/5444 loss 6.6530 lr 3.00e-05 12160 tok/s vram 1.70GB
+17:23:32   step 1410/5444 loss 6.7166 lr 3.00e-05 12056 tok/s vram 1.70GB
+17:23:59   step 1420/5444 loss 6.6786 lr 3.00e-05 12102 tok/s vram 1.70GB
+17:24:26   step 1430/5444 loss 6.6884 lr 3.00e-05 12124 tok/s vram 1.70GB
+17:24:53   step 1440/5444 loss 6.6682 lr 3.00e-05 12147 tok/s vram 1.70GB
+17:25:20   step 1450/5444 loss 6.7188 lr 3.00e-05 12087 tok/s vram 1.70GB
+17:25:47   step 1460/5444 loss 6.6498 lr 3.00e-05 12140 tok/s vram 1.70GB
+17:26:14   step 1470/5444 loss 6.7533 lr 3.00e-05 12161 tok/s vram 1.70GB
+17:26:41   step 1480/5444 loss 6.8358 lr 3.00e-05 12102 tok/s vram 1.70GB
+17:27:08   step 1490/5444 loss 6.7774 lr 3.00e-05 12125 tok/s vram 1.70GB
+17:27:35   step 1500/5444 loss 6.6737 lr 3.00e-05 12118 tok/s vram 1.70GB
+17:27:38   ckpt saved step_1500.pt
+17:28:05   step 1510/5444 loss 6.8336 lr 3.00e-05 11012 tok/s vram 1.70GB
+17:28:32   step 1520/5444 loss 6.8303 lr 3.00e-05 12111 tok/s vram 1.70GB
+17:28:59   step 1530/5444 loss 6.8958 lr 3.00e-05 12136 tok/s vram 1.70GB
+17:28:59   G0l DIVERGENCE DETECTED at step 1530: best=5.8233 (excursion threshold 6.8233); uniform=10.3735 (uniform threshold 11.3735); streaks a=3 b=0
+17:28:59   G0l FAILED: aborting. The checkpoint will NOT be uploaded, because a diverged checkpoint is worse than no checkpoint.
+17:28:59 [pretrain] done at step 1530
+17:28:59 [pretrain] ABORTED BY G0l (divergence). No checkpoint published.
+G0l FAILED: training diverged; nothing published
+/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\|'
+  cells[i][c] = re.sub('\\\\\|', '|', cell)
+/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\_'
+  text = re.sub(r'_', '\_', text) # Escape underscores in display text
+[NbConvertApp] Converting notebook __script__.ipynb to html
+[NbConvertApp] Writing 510618 bytes to __results__.html

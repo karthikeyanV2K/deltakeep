@@ -1,0 +1,189 @@
+[{"stream_name":"stdout","time":9.352366054,"data":"  G0k kaggle cli: /usr/local/bin/kaggle\n"}
+,{"stream_name":"stdout","time":10.980605869,"data":"params = 94.9M (tied head, was 120.5M untied)\n"}
+,{"stream_name":"stdout","time":10.980678877999999,"data":"attn layers = [2, 4, 7, 9, 11] (RoPE w512), retention = 7 (delta-rule chunk128)\n"}
+,{"stream_name":"stdout","time":11.960391178,"data":"forward OK (1, 256, 32000), states 12 x (1, 12, 64, 64)\n"}
+,{"stream_name":"stdout","time":12.88184505,"data":"16:19:37 corpus sources found: ['drills', 'fineweb', 'instructions', 'python', 'stories', 'wikipedia']\n"}
+,{"stream_name":"stdout","time":12.881872331,"data":"16:19:37 tokenizer: /kaggle/input/corpus-v3-python-data/tokenizer-32k-digit.json\n"}
+,{"stream_name":"stdout","time":13.167838134,"data":"16:19:37   G0d digit-atom: PASS (0 offenders, vocab 32000)\n"}
+,{"stream_name":"stdout","time":13.171247168,"data":"16:19:37 [pretrain] budget 178,416,000 -\u003e placed 178,414,592 -\u003e 5,444 steps\n"}
+,{"stream_name":"stdout","time":13.171267967,"data":"16:19:37     fineweb            81,262,592 (45.5%)\n"}
+,{"stream_name":"stdout","time":13.17127246,"data":"16:19:37     drills             25,125,888 (14.1%)\n"}
+,{"stream_name":"stdout","time":13.171276214,"data":"16:19:37     python             20,314,112 (11.4%)\n"}
+,{"stream_name":"stdout","time":13.171279785,"data":"16:19:37     wikipedia          20,314,112 (11.4%)\n"}
+,{"stream_name":"stdout","time":13.171283498,"data":"16:19:37     stories            20,314,112 (11.4%)\n"}
+,{"stream_name":"stdout","time":13.171306133,"data":"16:19:37     instructions       11,083,776 (6.2%)\n"}
+,{"stream_name":"stdout","time":15.086394351,"data":"16:19:39 [pretrain] cuda | 96M | params 94.9M | seat=False | seed=13\n"}
+,{"stream_name":"stdout","time":15.086808879,"data":"16:19:39   DataParallel across 2 GPUs\n"}
+,{"stream_name":"stdout","time":19.997483069,"data":"16:19:44   seq=1024 b=8 accum=4 eff=32768 tok/step | LR 3.0e-05 -\u003e 3.0e-05 warmup=272\n"}
+,{"stream_name":"stdout","time":20.002095417,"data":"16:19:44   corpus mix: {\"fineweb\": 0.4555, \"python\": 0.1139, \"wikipedia\": 0.1139, \"instructions\": 0.0621, \"stories\": 0.1139, \"drills\": 0.1408}\n"}
+,{"stream_name":"stdout","time":50.470311203,"data":"16:20:15   step 10/5444 loss 10.4821 lr 1.21e-06 10756 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":77.479492714,"data":"16:20:42   step 20/5444 loss 10.4200 lr 2.32e-06 12132 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":105.16673593,"data":"16:21:09   step 30/5444 loss 10.2932 lr 3.42e-06 11835 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":132.217187096,"data":"16:21:36   step 40/5444 loss 10.0440 lr 4.52e-06 12114 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":159.211977436,"data":"16:22:03   step 50/5444 loss 9.7924 lr 5.63e-06 12139 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":186.392359179,"data":"16:22:30   step 60/5444 loss 9.4735 lr 6.73e-06 12056 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":213.496345179,"data":"16:22:58   step 70/5444 loss 9.1969 lr 7.83e-06 12090 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":240.728864237,"data":"16:23:25   step 80/5444 loss 8.9147 lr 8.93e-06 12033 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":267.766576551,"data":"16:23:52   step 90/5444 loss 8.6478 lr 1.00e-05 12119 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":294.898757967,"data":"16:24:19   step 100/5444 loss 8.4209 lr 1.11e-05 12077 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":321.957919758,"data":"16:24:46   step 110/5444 loss 8.3874 lr 1.22e-05 12110 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":349.109500877,"data":"16:25:13   step 120/5444 loss 8.3289 lr 1.33e-05 12069 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":376.19151556,"data":"16:25:40   step 130/5444 loss 8.3228 lr 1.44e-05 12100 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":403.185928228,"data":"16:26:07   step 140/5444 loss 8.1902 lr 1.56e-05 12139 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":430.304379937,"data":"16:26:34   step 150/5444 loss 8.1145 lr 1.67e-05 12083 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":457.332084568,"data":"16:27:01   step 160/5444 loss 7.9417 lr 1.78e-05 12124 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":484.334188574,"data":"16:27:28   step 170/5444 loss 7.7839 lr 1.89e-05 12136 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":511.37999058,"data":"16:27:55   step 180/5444 loss 7.6838 lr 2.00e-05 12116 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":538.369021169,"data":"16:28:22   step 190/5444 loss 7.7015 lr 2.11e-05 12141 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":565.404246304,"data":"16:28:49   step 200/5444 loss 7.5486 lr 2.22e-05 12121 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":592.325079274,"data":"16:29:16   step 210/5444 loss 7.5200 lr 2.33e-05 12172 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":619.379946094,"data":"16:29:43   step 220/5444 loss 7.4258 lr 2.44e-05 12112 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":646.389085503,"data":"16:30:10   step 230/5444 loss 7.3560 lr 2.55e-05 12132 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":673.351969977,"data":"16:30:37   step 240/5444 loss 7.2475 lr 2.66e-05 12153 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":700.415576101,"data":"16:31:04   step 250/5444 loss 7.1704 lr 2.77e-05 12108 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":702.607357714,"data":"16:31:07   ckpt saved step_250.pt\n"}
+,{"stream_name":"stdout","time":729.61504953,"data":"16:31:34   step 260/5444 loss 7.0559 lr 2.88e-05 11222 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":756.65173235,"data":"16:32:01   step 270/5444 loss 6.9272 lr 2.99e-05 12120 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":783.692237651,"data":"16:32:28   step 280/5444 loss 6.7583 lr 3.00e-05 12118 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":810.589377207,"data":"16:32:55   step 290/5444 loss 6.7417 lr 3.00e-05 12183 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":837.617712198,"data":"16:33:22   step 300/5444 loss 6.7555 lr 3.00e-05 12124 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":864.57819415,"data":"16:33:49   step 310/5444 loss 6.7681 lr 3.00e-05 12154 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":891.524167774,"data":"16:34:16   step 320/5444 loss 6.7389 lr 3.00e-05 12161 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":918.565697168,"data":"16:34:43   step 330/5444 loss 6.6922 lr 3.00e-05 12118 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":945.510301252,"data":"16:35:10   step 340/5444 loss 6.6161 lr 3.00e-05 12161 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":972.530898695,"data":"16:35:37   step 350/5444 loss 6.4692 lr 3.00e-05 12127 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":999.557201204,"data":"16:36:04   step 360/5444 loss 6.4679 lr 3.00e-05 12125 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1026.520453878,"data":"16:36:31   step 370/5444 loss 6.4328 lr 3.00e-05 12153 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1053.613058517,"data":"16:36:58   step 380/5444 loss 6.3585 lr 3.00e-05 12095 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1080.574590491,"data":"16:37:25   step 390/5444 loss 6.2792 lr 3.00e-05 12154 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1107.538072977,"data":"16:37:52   step 400/5444 loss 6.1807 lr 3.00e-05 12153 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1134.40865163,"data":"16:38:18   step 410/5444 loss 6.1407 lr 3.00e-05 12195 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1161.507758373,"data":"16:38:46   step 420/5444 loss 6.0329 lr 3.00e-05 12092 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1188.509673534,"data":"16:39:13   step 430/5444 loss 6.1291 lr 3.00e-05 12136 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1215.504646599,"data":"16:39:40   step 440/5444 loss 6.1398 lr 3.00e-05 12139 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1242.54933879,"data":"16:40:07   step 450/5444 loss 6.0215 lr 3.00e-05 12116 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1269.531894059,"data":"16:40:34   step 460/5444 loss 6.0291 lr 3.00e-05 12144 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1296.481795874,"data":"16:41:01   step 470/5444 loss 6.0057 lr 3.00e-05 12159 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1323.513664584,"data":"16:41:28   step 480/5444 loss 6.0164 lr 3.00e-05 12122 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1350.508269928,"data":"16:41:55   step 490/5444 loss 6.0609 lr 3.00e-05 12139 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1377.489456188,"data":"16:42:22   step 500/5444 loss 6.0676 lr 3.00e-05 12145 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1380.03642769,"data":"16:42:24   ckpt saved step_500.pt\n"}
+,{"stream_name":"stdout","time":1407.060287646,"data":"16:42:51   step 510/5444 loss 6.0681 lr 3.00e-05 11081 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1434.30250655,"data":"16:43:18   step 520/5444 loss 6.1807 lr 3.00e-05 12029 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1461.32794248,"data":"16:43:45   step 530/5444 loss 6.0998 lr 3.00e-05 12125 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1488.320969856,"data":"16:44:12   step 540/5444 loss 5.9862 lr 3.00e-05 12140 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1515.38567477,"data":"16:44:39   step 550/5444 loss 5.9588 lr 3.00e-05 12107 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1542.347007113,"data":"16:45:06   step 560/5444 loss 5.9145 lr 3.00e-05 12154 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1569.36294955,"data":"16:45:33   step 570/5444 loss 5.8233 lr 3.00e-05 12129 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1596.234037943,"data":"16:46:00   step 580/5444 loss 5.9004 lr 3.00e-05 12195 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1623.171920176,"data":"16:46:27   step 590/5444 loss 5.9865 lr 3.00e-05 12164 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1650.269634122,"data":"16:46:54   step 600/5444 loss 5.9355 lr 3.00e-05 12093 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1677.251334525,"data":"16:47:21   step 610/5444 loss 5.8720 lr 3.00e-05 12145 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1704.179170302,"data":"16:47:48   step 620/5444 loss 5.8583 lr 3.00e-05 12169 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1731.081168704,"data":"16:48:15   step 630/5444 loss 5.8724 lr 3.00e-05 12181 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1758.205613242,"data":"16:48:42   step 640/5444 loss 5.8891 lr 3.00e-05 12081 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1785.100570411,"data":"16:49:09   step 650/5444 loss 5.9500 lr 3.00e-05 12184 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1812.063470822,"data":"16:49:36   step 660/5444 loss 6.0079 lr 3.00e-05 12153 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1839.120877115,"data":"16:50:03   step 670/5444 loss 6.0810 lr 3.00e-05 12111 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1866.091464732,"data":"16:50:30   step 680/5444 loss 6.0770 lr 3.00e-05 12150 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1893.070772819,"data":"16:50:57   step 690/5444 loss 6.1159 lr 3.00e-05 12146 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1920.07796127,"data":"16:51:24   step 700/5444 loss 6.0495 lr 3.00e-05 12133 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1947.015375037,"data":"16:51:51   step 710/5444 loss 6.0408 lr 3.00e-05 12165 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":1974.044392839,"data":"16:52:18   step 720/5444 loss 6.1372 lr 3.00e-05 12123 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2001.01160765,"data":"16:52:45   step 730/5444 loss 6.1776 lr 3.00e-05 12151 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2027.941402088,"data":"16:53:12   step 740/5444 loss 6.0874 lr 3.00e-05 12168 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2054.879308142,"data":"16:53:39   step 750/5444 loss 6.0882 lr 3.00e-05 12164 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2057.413089542,"data":"16:53:41   ckpt saved step_750.pt\n"}
+,{"stream_name":"stdout","time":2084.663014795,"data":"16:54:09   step 760/5444 loss 6.1085 lr 3.00e-05 11002 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2111.823860319,"data":"16:54:36   step 770/5444 loss 6.0482 lr 3.00e-05 12065 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2138.838555497,"data":"16:55:03   step 780/5444 loss 6.0430 lr 3.00e-05 12130 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2165.983287621,"data":"16:55:30   step 790/5444 loss 6.0068 lr 3.00e-05 12072 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2193.059525338,"data":"16:55:57   step 800/5444 loss 6.0252 lr 3.00e-05 12102 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2220.087968577,"data":"16:56:24   step 810/5444 loss 6.0824 lr 3.00e-05 12124 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2247.187679347,"data":"16:56:51   step 820/5444 loss 6.1512 lr 3.00e-05 12092 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2274.328627291,"data":"16:57:18   step 830/5444 loss 6.1916 lr 3.00e-05 12073 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2301.317843957,"data":"16:57:45   step 840/5444 loss 6.0971 lr 3.00e-05 12141 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2328.307353724,"data":"16:58:12   step 850/5444 loss 6.0801 lr 3.00e-05 12141 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2355.462008759,"data":"16:58:40   step 860/5444 loss 6.0398 lr 3.00e-05 12067 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2382.488370427,"data":"16:59:07   step 870/5444 loss 6.0202 lr 3.00e-05 12125 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2409.473158799,"data":"16:59:34   step 880/5444 loss 5.9992 lr 3.00e-05 12143 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2436.560468498,"data":"17:00:01   step 890/5444 loss 6.0623 lr 3.00e-05 12097 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2463.537450808,"data":"17:00:28   step 900/5444 loss 6.1172 lr 3.00e-05 12147 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2490.565416088,"data":"17:00:55   step 910/5444 loss 6.0256 lr 3.00e-05 12124 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2517.665421102,"data":"17:01:22   step 920/5444 loss 5.9951 lr 3.00e-05 12092 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2544.768480111,"data":"17:01:49   step 930/5444 loss 5.9785 lr 3.00e-05 12090 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2571.785153937,"data":"17:02:16   step 940/5444 loss 6.0848 lr 3.00e-05 12129 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2598.825556581,"data":"17:02:43   step 950/5444 loss 6.1816 lr 3.00e-05 12118 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2625.883367245,"data":"17:03:10   step 960/5444 loss 6.1890 lr 3.00e-05 12110 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2652.929533142,"data":"17:03:37   step 970/5444 loss 6.1959 lr 3.00e-05 12116 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2679.92065801,"data":"17:04:04   step 980/5444 loss 6.1858 lr 3.00e-05 12140 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2706.981426644,"data":"17:04:31   step 990/5444 loss 6.2028 lr 3.00e-05 12109 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2733.978212719,"data":"17:04:58   step 1000/5444 loss 6.1354 lr 3.00e-05 12138 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2736.583087259,"data":"17:05:01   ckpt saved step_1000.pt\n"}
+,{"stream_name":"stdout","time":2763.756075983,"data":"17:05:28   step 1010/5444 loss 6.1819 lr 3.00e-05 11004 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2790.863110521,"data":"17:05:55   step 1020/5444 loss 6.1281 lr 3.00e-05 12088 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2817.836357955,"data":"17:06:22   step 1030/5444 loss 6.2745 lr 3.00e-05 12148 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2844.958416252,"data":"17:06:49   step 1040/5444 loss 6.2776 lr 3.00e-05 12082 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2871.996909934,"data":"17:07:16   step 1050/5444 loss 6.3203 lr 3.00e-05 12119 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2899.065044458,"data":"17:07:43   step 1060/5444 loss 6.2221 lr 3.00e-05 12106 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2926.178814973,"data":"17:08:10   step 1070/5444 loss 6.3235 lr 3.00e-05 12086 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2953.154331161,"data":"17:08:37   step 1080/5444 loss 6.2883 lr 3.00e-05 12147 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":2980.168376609,"data":"17:09:04   step 1090/5444 loss 6.3189 lr 3.00e-05 12130 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3007.178196841,"data":"17:09:31   step 1100/5444 loss 6.2399 lr 3.00e-05 12132 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3034.273556526,"data":"17:09:58   step 1110/5444 loss 6.2459 lr 3.00e-05 12094 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3061.309431623,"data":"17:10:25   step 1120/5444 loss 6.2673 lr 3.00e-05 12120 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3088.320030636,"data":"17:10:52   step 1130/5444 loss 6.2432 lr 3.00e-05 12132 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3115.450732761,"data":"17:11:20   step 1140/5444 loss 6.3219 lr 3.00e-05 12078 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3142.426446308,"data":"17:11:46   step 1150/5444 loss 6.2678 lr 3.00e-05 12147 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3169.47607876,"data":"17:12:14   step 1160/5444 loss 6.3394 lr 3.00e-05 12114 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3196.469906775,"data":"17:12:41   step 1170/5444 loss 6.2128 lr 3.00e-05 12139 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3223.596499688,"data":"17:13:08   step 1180/5444 loss 6.2014 lr 3.00e-05 12080 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3250.631240342,"data":"17:13:35   step 1190/5444 loss 6.3149 lr 3.00e-05 12121 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3277.651803124,"data":"17:14:02   step 1200/5444 loss 6.3667 lr 3.00e-05 12127 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3304.7896007,"data":"17:14:29   step 1210/5444 loss 6.4281 lr 3.00e-05 12075 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3331.765007453,"data":"17:14:56   step 1220/5444 loss 6.4572 lr 3.00e-05 12147 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3358.759374745,"data":"17:15:23   step 1230/5444 loss 6.4558 lr 3.00e-05 12139 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3385.822086106,"data":"17:15:50   step 1240/5444 loss 6.5865 lr 3.00e-05 12108 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3412.913150622,"data":"17:16:17   step 1250/5444 loss 6.6021 lr 3.00e-05 12096 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3415.492241165,"data":"17:16:20   ckpt saved step_1250.pt\n"}
+,{"stream_name":"stdout","time":3442.515371504,"data":"17:16:47   step 1260/5444 loss 6.6535 lr 3.00e-05 11070 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3469.647852789,"data":"17:17:14   step 1270/5444 loss 6.6201 lr 3.00e-05 12077 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3496.713707678,"data":"17:17:41   step 1280/5444 loss 6.6703 lr 3.00e-05 12107 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3523.740867545,"data":"17:18:08   step 1290/5444 loss 6.5090 lr 3.00e-05 12124 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3550.759009976,"data":"17:18:35   step 1300/5444 loss 6.5488 lr 3.00e-05 12128 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3577.860701473,"data":"17:19:02   step 1310/5444 loss 6.4907 lr 3.00e-05 12091 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3604.895510547,"data":"17:19:29   step 1320/5444 loss 6.5370 lr 3.00e-05 12121 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3631.899368706,"data":"17:19:56   step 1330/5444 loss 6.4978 lr 3.00e-05 12135 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3658.902800008,"data":"17:20:23   step 1340/5444 loss 6.5487 lr 3.00e-05 12135 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3686.008381322,"data":"17:20:50   step 1350/5444 loss 6.5341 lr 3.00e-05 12089 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3712.947151227,"data":"17:21:17   step 1360/5444 loss 6.6583 lr 3.00e-05 12164 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3739.94424768,"data":"17:21:44   step 1370/5444 loss 6.6457 lr 3.00e-05 12138 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3767.073088551,"data":"17:22:11   step 1380/5444 loss 6.5738 lr 3.00e-05 12079 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3794.015684615,"data":"17:22:38   step 1390/5444 loss 6.6340 lr 3.00e-05 12162 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3820.964229296,"data":"17:23:05   step 1400/5444 loss 6.6530 lr 3.00e-05 12160 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3848.143490702,"data":"17:23:32   step 1410/5444 loss 6.7166 lr 3.00e-05 12056 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3875.221394905,"data":"17:23:59   step 1420/5444 loss 6.6786 lr 3.00e-05 12102 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3902.249477664,"data":"17:24:26   step 1430/5444 loss 6.6884 lr 3.00e-05 12124 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3929.22638326,"data":"17:24:53   step 1440/5444 loss 6.6682 lr 3.00e-05 12147 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3956.33720182,"data":"17:25:20   step 1450/5444 loss 6.7188 lr 3.00e-05 12087 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":3983.329654826,"data":"17:25:47   step 1460/5444 loss 6.6498 lr 3.00e-05 12140 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":4010.27426696,"data":"17:26:14   step 1470/5444 loss 6.7533 lr 3.00e-05 12161 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":4037.350196265,"data":"17:26:41   step 1480/5444 loss 6.8358 lr 3.00e-05 12102 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":4064.375120899,"data":"17:27:08   step 1490/5444 loss 6.7774 lr 3.00e-05 12125 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":4091.415692106,"data":"17:27:35   step 1500/5444 loss 6.6737 lr 3.00e-05 12118 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":4094.023214697,"data":"17:27:38   ckpt saved step_1500.pt\n"}
+,{"stream_name":"stdout","time":4121.172792262,"data":"17:28:05   step 1510/5444 loss 6.8336 lr 3.00e-05 11012 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":4148.230318198,"data":"17:28:32   step 1520/5444 loss 6.8303 lr 3.00e-05 12111 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":4175.231991833,"data":"17:28:59   step 1530/5444 loss 6.8958 lr 3.00e-05 12136 tok/s vram 1.70GB\n"}
+,{"stream_name":"stdout","time":4175.2320404,"data":"17:28:59   G0l DIVERGENCE DETECTED at step 1530: best=5.8233 (excursion threshold 6.8233); uniform=10.3735 (uniform threshold 11.3735); streaks a=3 b=0\n"}
+,{"stream_name":"stdout","time":4175.232050522,"data":"17:28:59   G0l FAILED: aborting. The checkpoint will NOT be uploaded, because a diverged checkpoint is worse than no checkpoint.\n"}
+,{"stream_name":"stdout","time":4175.232054063,"data":"17:28:59 [pretrain] done at step 1530\n"}
+,{"stream_name":"stdout","time":4175.232057186,"data":"17:28:59 [pretrain] ABORTED BY G0l (divergence). No checkpoint published.\n"}
+,{"stream_name":"stderr","time":4175.232730681,"data":"G0l FAILED: training diverged; nothing published\n"}
+,{"stream_name":"stderr","time":4180.30545374,"data":"/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\\|'\n"}
+,{"stream_name":"stderr","time":4180.305488802,"data":"  cells[i][c] = re.sub('\\\\\\\\\\|', '|', cell)\n"}
+,{"stream_name":"stderr","time":4180.532732777,"data":"/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\\_'\n"}
+,{"stream_name":"stderr","time":4180.532760738,"data":"  text = re.sub(r'_', '\\_', text) # Escape underscores in display text\n"}
+,{"stream_name":"stderr","time":4181.385927642,"data":"[NbConvertApp] Converting notebook __script__.ipynb to html\n"}
+,{"stream_name":"stderr","time":4182.515952219,"data":"[NbConvertApp] Writing 510618 bytes to __results__.html\n"}
+]

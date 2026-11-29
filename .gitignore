@@ -29,6 +29,29 @@ _a4/
 _arm*/
 run*.log
 
+# --- EXCEPTIONS: the evidence for the 2026-11-30 divergence correction ---
+#
+# These four are the RECORD of the failed 3e-5 re-run and they are small.
+# `runs/*.txt` and `ckpts*/` above would otherwise exclude them, and they
+# are the exact artefacts `docs/PRETRAIN_DIVERGENCE.md` section 3.2 cites.
+#
+#   runs/s13_kernel_log.txt       the de-JSONified log of the failed arm
+#   runs/s13_output/dk-pretrain-s13.log   the raw kernel log
+#   runs/s13_output/ckpts/DIVERGED        the guard's own abort marker
+#   runs/corpus_real/tokenizer-32k-digit.json   the PUBLISHED tokenizer
+#
+# The tokenizer is 2.2 MB and is committed on purpose: it is the artefact
+# the model actually learned, and its sha256 (73472b5c...) is the proof
+# that the local copy had DRIFTED (Defect C). The 12 corpus SHARDS it
+# belongs to stay out - `*.bin` excludes them, and `runs/corpus_real/
+# manifest.json` records every shard's sha256 so they can be re-fetched
+# and re-verified instead of re-committed.
+!runs/s13_kernel_log.txt
+!runs/s13_output/dk-pretrain-s13.log
+!runs/s13_output/ckpts/DIVERGED
+!runs/corpus_real/tokenizer-32k-digit.json
+!runs/corpus_real/manifest.json
+
 # --------------------------------------------------------------- models ---
 # checkpoints (3.4 GB each)
 *.pt
@@ -37,6 +60,17 @@ run*.log
 train/ckpts*/
 ckpts*/
 checkpoints*/
+
+# The DIVERGED marker is a 112-byte TEXT file, not a checkpoint, and it is
+# the guard's own abort signal - the single most important artefact of the
+# failed 3e-5 re-run.
+#
+# `ckpts*/` above excludes the DIRECTORY, and git does not descend into an
+# excluded directory: a file-level negation inside it can never re-include
+# anything. The directory itself must be un-excluded first, and the four
+# 1,086 MB checkpoints inside it are then excluded by `*.pt` as usual.
+!runs/s13_output/ckpts/
+!runs/s13_output/ckpts/DIVERGED
 
 # ---------------------------------------------------------------- misc ----
 _t.txt
