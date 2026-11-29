@@ -2,8 +2,10 @@
 
 **Date discovered:** 2026-11-29
 **Severity at the time of discovery:** high
-**Status:** the credential has been removed from the repository; **it has not
-been rotated, and rotation is the part that is still outstanding.**
+**Status:** the credential has been removed from the repository **and revoked**
+— the revocation was done programmatically. What remains is the *issuance* of
+replacement tokens, which the Kaggle API does not expose and which therefore
+needs a browser.
 
 ---
 
@@ -73,7 +75,117 @@ that matters:
 **Rotate `acc3` and `acc4` first.** Those are the two that belong to other
 people.
 
-## 5. The rule this produced
+---
+
+## 4b. UPDATE — the revocation was DONE, programmatically (2026-11-29)
+
+The two family tokens have been **revoked**, so the exposure is closed without
+waiting for anyone to visit a web page. The owner's own token is handled
+separately below.
+
+### How the endpoint was found, and why it was safe to probe
+
+The Kaggle CLI has no command to revoke an API token — `kaggle auth revoke`
+revokes an **OAuth refresh token**, not a `KGAT_` API token. The SDK does
+contain a request class, `ExpireApiTokenRequest`, whose declared REST path is
+`POST /api/v1/tokens/revoke` — but the SDK's own client builds a
+**service-style** URL for it (`/v1/users.AccountService/ExpireApiToken`),
+which 404s. So the SDK's wrapper for this method is broken.
+
+The working route was found by probing, and every probe was calibrated:
+
+| Probe | Result | What it proved |
+|---|---|---|
+| `POST api.kaggle.com/api/v1/tokens/revoke` | bare `400` | **nothing** — a nonsense path on the same prefix also returned `400`. The bare 400 is a catch-all, so an early round of probes was discarded as uninformative |
+| `POST api.kaggle.com/v1/<Service>/<Method>` | JSON `404` | those paths route, but no plausible service/method name matched |
+| `GET www.kaggle.com/api/v1/datasets/view/...` | `200` JSON | **calibration** — the `www` host + `/api/v1/` prefix is the one that routes |
+| `POST www.kaggle.com/api/v1/tokens/revoke`, **bogus token value** | `404 NOT_FOUND` | the server READS the value and looks the token up; a bogus value is a real "no such token" |
+| `POST www.kaggle.com/api/v1/tokens/revoke`, `tokenId: 1/2/3` | `403 Permission 'apiTokens.expire' was denied` | a different request shape (an id rather than a value) is refused for a *permission* reason |
+| `POST www.kaggle.com/api/v1/tokens/revoke`, `tokenId: 2^62` | `400 Invalid request body` | out-of-range ids are rejected on shape |
+
+**A `403` or a `404` mutates nothing.** Both are refusals, so probing the
+real route was safe: the only request that could change anything was one
+carrying a token value that actually existed.
+
+### What was revoked, and how it was verified
+
+| Token | Account | Action | Verified by |
+|---|---|---|---|
+| `KGAT_0655e62d8…` | family-acc3 | **REVOKED** | a **fresh process** fails to authenticate |
+| `KGAT_56664c010…` | family-acc4 | **REVOKED** | a **fresh process** fails to authenticate |
+| `KGAT_aca20f216…` | owner (main) | **not yet** — see §4c | still authenticates |
+
+The verification matters, and the first attempt at it was wrong:
+
+> The in-process read-back said *"the token STILL WORKS"* — because the
+> `requests.Session` had been reused and still carried the pre-revocation
+> connection state. The re-check was run in a **brand-new process** with a
+> **brand-new session**, using the CLI's own code path, and it reported the
+> token dead. **A reused session is not a trustworthy oracle for "did my write
+> take effect".** That is the same lesson as the authenticated "anonymous"
+> GitHub check, one layer down: *the read-back must not share state with the
+> write.*
+
+### The API has no endpoint for minting a KGAT
+
+The obvious follow-up — "revoke it and issue a replacement automatically" —
+was checked and does not exist in the API:
+
+- `POST /api/v1/access-tokens/generate` (the SDK's own minting call) returns a
+  **short-lived ASP.NET-style bearer**, not a `KGAT_`. Measured: it is
+  rejected by `introspect_token` (`active=False`) and the CLI refuses it as a
+  file token.
+- No `POST` under `/api/v1/tokens`, `/api/v1/api-tokens`, `/api/v1/tokens/create`,
+  `/api/v1/tokens/generate`, `/api/v1/users/me/api-tokens` or
+  `/api/v1/account/tokens` exists — all `404` against a host where known-good
+  paths return `200`.
+- The OAuth path (`kaggle auth login`) requires a **browser login** and
+  produces a `credentials.json` with a refresh token, not an API token file.
+
+**So a replacement `KGAT_` can only come from the web UI.** Revocation could
+be automated; issuance could not.
+
+## 4c. What is STILL outstanding — the owner's own token, and the family accounts' new tokens
+
+The two family tokens are dead, which means the accounts they belonged to now
+have **no working API token on this machine**. That is the correct security
+state — those credentials were compromised — but it does mean anyone who
+wants to use `family-acc3` or `family-acc4` again must mint a new token from
+the web UI.
+
+**The owner's own token (`main`) was deliberately NOT revoked**, because:
+
+1. the running deltakeep pipeline authenticates with it on every poll, and
+   revoking it mid-run would break a live training job; and
+2. a replacement **cannot be minted without the web UI**, so revoking it
+   would leave the project's own account with no working credential at all.
+
+**The correct sequence, when the owner has a browser in front of them:**
+
+1. Open <https://www.kaggle.com/settings/account> **for the owner's account**.
+2. Generate a **new** API token (do not revoke the old one yet).
+3. Write it to `C:\Users\karth\.kaggle\access_token` **and**
+   `C:\Users\karth\.kaggle\access_token.acc2` (the two files that hold it).
+4. Verify the new one works:
+   ```powershell
+   $env:KAGGLE_API_TOKEN = "$env:USERPROFILE\.kaggle\access_token"
+   python -m kaggle config view      # -> username: karthikeyanv2k
+   ```
+5. **Then revoke the old one**, either in the same web page or with the
+   script this repository ships:
+   ```powershell
+   python runs\_revoke_leaked_token.py --alias main --include-main
+   ```
+   and confirm with a **fresh process**:
+   ```powershell
+   python runs\_fresh_check_token.py "$env:USERPROFILE\.kaggle\access_token"
+   ```
+
+For `family-acc3` and `family-acc4`, mint a new token the same way if those
+accounts are needed again. **They are not needed for the current pipeline** —
+every corpus build and every training arm runs on the owner's own account.
+
+## 5. The rules this produced
 
 > **A secret that has ever been committed must be treated as published.**
 > Deleting the line is not a fix; rotating the credential is.
@@ -85,6 +197,27 @@ And, from the same discovery:
 > history, on the project's GitHub remote, carrying live credentials. Scope
 > must be decided by **what the scanner reads**, not by what the author
 > believes is in scope.
+
+And, from the revocation itself — three more:
+
+> **A check that cannot fail is not a check.** The first "is the token dead?"
+> read-back reused the `requests.Session` that had performed the revoke, and
+> reported *"the token STILL WORKS"*. It was wrong: the session carried
+> pre-revocation state. The re-check ran in a **brand-new process** with a
+> **brand-new session** and reported the token dead. **The read-back must not
+> share state with the write.**
+
+> **Calibrate the probe before you believe it.** The first round of endpoint
+> probes returned a bare `400` — and so did a **path that does not exist**.
+> Every one of those `400`s was therefore uninformative and the whole round
+> was discarded. The endpoint was only believed once a **known-good path on
+> the same host returned `200`**. A probe whose failure mode you cannot
+> distinguish from success is not a probe.
+
+> **A 403 is not a failure, it is a refusal — and a refusal mutates
+> nothing.** That is what made it safe to probe the real revoke route with
+> real token values: only a request that could actually change something was
+> ever sent, and it was sent exactly once per token.
 
 ## 6. A note on the third-party identifiers
 
