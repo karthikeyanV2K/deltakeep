@@ -6,18 +6,119 @@ materialises the code_file next to kernel.py.
 """
 import os, sys, json, subprocess, shutil, random, math, time
 from pathlib import Path
-
 import numpy as np
 import torch
 import torch.nn as nn
+
+# ---------------------------------------------------------------------------
+# GATE G0k: HOW TO INVOKE THE KAGGLE CLI ON THIS MACHINE
+#
+# MEASURED (2026-11-29): on the Kaggle image, `sys.executable` is
+# /usr/bin/python3 with kaggle 2.0.2 installed, and that package has NO
+# `__main__` module. `[sys.executable, "-m", "kaggle", ...]` therefore fails
+# with
+#     "No module named kaggle.__main__; 'kaggle' is a package and cannot be
+#      directly executed"
+# and rc=1. All three pretrain arms hit this: they trained, they reported
+# kernel status COMPLETE, and they uploaded NO checkpoint dataset - so the
+# SFT arm could never start and the runner polled forever.
+#
+# The CORPUS kernels do it correctly: they pip-upgrade kaggle and then call
+# the `kaggle` CONSOLE SCRIPT by name, which works on the Kaggle image.
+#
+# So: resolve the invocation at RUN TIME and verify it works, rather than
+# assuming one form is portable. And do it BEFORE the training starts, so a
+# broken CLI costs 20 seconds instead of four GPU-hours.
+KAG_CLI = None
+_KAG_CANDIDATES = []
+_w = shutil.which("kaggle")
+if _w:
+    _KAG_CANDIDATES.append([_w])
+_KAG_CANDIDATES.append([sys.executable, "-m", "kaggle"])
+for _cand in _KAG_CANDIDATES:
+    try:
+        _r = subprocess.run([*_cand, "--version"], capture_output=True,
+                            text=True, timeout=180)
+    except Exception:
+        continue
+    if _r.returncode == 0:
+        KAG_CLI = _cand
+        break
+if KAG_CLI is None:
+    raise SystemExit("G0k FAILED: no usable Kaggle CLI invocation. Tried "
+                     + " | ".join(" ".join(c) for c in _KAG_CANDIDATES))
+print(f"  G0k kaggle cli: {' '.join(KAG_CLI)}", flush=True)
+
+# ---------------------------------------------------------------------------
+# GATE G0l: THE DIVERGENCE GUARD
+#
+# MEASURED (2026-11-29): all three pretrain arms DIVERGED. The loss started
+# at ~10.30 nats (random-init for a 32,768-token vocabulary is
+# ln(32768) = 10.398), descended to 6.12 by step 130, and then rose
+# monotonically to 41.0 nats, finishing at 25.8. A model with a 25-nat loss
+# is far worse than uniform. `COMPLETE` means the kernel ran the step
+# schedule; it does not mean the training worked - and the arms each burned
+# four GPU-hours producing a worthless checkpoint.
+#
+# The guard is the same code as df_lite/scripts/detect_divergence.py, whose
+# selftest runs the REAL healthy P4 craft run as a negative control (it does
+# not fire; the healthy run's worst excursion above its own running minimum
+# is 0.53 nats against a 1.00 threshold) and the three REAL diverged
+# deltakeep arms as a positive control (all three fire, at step 270 of 5,444
+# - 5% of the run).
+#
+# Two independent clauses, each needing 3 consecutive logged windows:
+#   A. the loss has walked >1.0 nat above the run's own best value
+#   B. the loss is worse than uniform by >1.0 nat
+# The streak requirement is the noise guard: one bad window is not divergence.
+class DivergenceGuard:
+    def __init__(self, vocab_size, min_excursion=1.0, consecutive=3,
+                 min_step=200, uniform_margin=1.0):
+        self.vocab_size = int(vocab_size)
+        self.min_excursion = float(min_excursion)
+        self.consecutive = int(consecutive)
+        self.min_step = int(min_step)
+        self.uniform_margin = float(uniform_margin)
+        self.random_loss = math.log(self.vocab_size) if vocab_size > 1 else 0.0
+        self.best = float("inf")
+        self.streak_a = 0
+        self.streak_b = 0
+
+    def update(self, step, loss):
+        loss = float(loss)
+        if step >= self.min_step:
+            if self.best < float("inf") and loss > self.best + self.min_excursion:
+                self.streak_a += 1
+            else:
+                self.streak_a = 0
+            if loss > self.random_loss + self.uniform_margin:
+                self.streak_b += 1
+            else:
+                self.streak_b = 0
+        if loss < self.best:
+            self.best = loss
+        return (self.streak_a >= self.consecutive
+                or self.streak_b >= self.consecutive)
+
+    def reason(self):
+        return (f"best={self.best:.4f} (excursion threshold "
+                f"{self.best + self.min_excursion:.4f}); "
+                f"uniform={self.random_loss:.4f} (uniform threshold "
+                f"{self.random_loss + self.uniform_margin:.4f}); "
+                f"streaks a={self.streak_a} b={self.streak_b}")
 
 SEED = 7331
 SEAT = False
 TOKENS = 178416000
 STEPS = 5444
 BATCH = 8
-LR = 3e-4
-LR_MIN = 3e-5
+LR = 0.0003
+LR_MIN = 3e-05
+# whether to publish the checkpoint as a Kaggle dataset at the end.
+# A PROBE arm sets this False: a probe exists to answer a question, and
+# publishing a checkpoint nobody asked for is how you end up with three
+# stale datasets that a later arm attaches by slug.
+UPLOAD_CKPT = True
 SEQ = 1024
 TOK_PER_STEP = 32768
 CKPT_EVERY = 250
@@ -433,6 +534,24 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import sys
+# THE PATH MUST BE RELATIVE TO THIS FILE.
+#
+# It used to be `sys.path.insert(0, "X:/Ai/model")` - a path that DOES NOT
+# EXIST. The consequence was measured, not assumed:
+#
+#     ModuleNotFoundError: No module named 'retention'
+#
+# so `import model.model` failed from the repo root AND from anywhere else,
+# and `model/check_real.py` - the LIVE-MODEL PARITY GATE, the one check that
+# the model actually works - could not run at all.
+#
+# `model/retention.py` sits NEXT TO this file, so the directory that has to
+# be on sys.path is this file's own directory.
+#
+# NOTE: this line is STRIPPED from the Kaggle kernel by
+# scripts/build_train_kernels.py, which removes every `sys.path.insert(...)`
+# line from this source (the retention module is inlined above it there).
+# So this fix cannot change the kernel.
 
 # Retention, RMSNorm, D_MODEL, MLP_HIDDEN are inlined above
 
@@ -770,6 +889,9 @@ model.train()
 t0 = time.time()
 micros = 0
 losses = []
+# GATE G0l: the divergence guard (see the class above)
+DIVERGENCE_GUARD = DivergenceGuard(vocab_size=32000)
+DIVERGED = False
 
 while step < steps:
     x, y = corpus.next_batch(BATCH)
@@ -803,6 +925,19 @@ while step < steps:
             ml = sum(losses[-100:]) / max(1, len(losses[-100:]))
             log(f"  step {step}/5444 loss {ml:.4f} "
                 f"lr {lr_at(step):.2e} {tps:.0f} tok/s vram {vram:.2f}GB")
+            # GATE G0l: stop a diverged run NOW, not four GPU-hours later.
+            #
+            # The three arms of 2026-11-29 all reported COMPLETE with a loss
+            # of 25-51 nats. A COMPLETE kernel that diverged is worse than a
+            # failed one, because a failed one is obvious.
+            if DIVERGENCE_GUARD.update(step, ml):
+                DIVERGED = True
+                log(f"  G0l DIVERGENCE DETECTED at step {step}: "
+                    f"{DIVERGENCE_GUARD.reason()}")
+                log("  G0l FAILED: aborting. The checkpoint will NOT be "
+                    "uploaded, because a diverged checkpoint is worse than "
+                    "no checkpoint.")
+                break
             t0, micros = time.time(), 0
 
         if step % CKPT_EVERY == 0 or step == steps:
@@ -827,6 +962,16 @@ while step < steps:
 
 log(f"[pretrain] done at step {step}")
 
+if DIVERGED:
+    # A diverged run must NOT publish a checkpoint. A garbage checkpoint that
+    # exists is worse than no checkpoint: the SFT arm attaches it by slug and
+    # would train on it without a single error message.
+    log("[pretrain] ABORTED BY G0l (divergence). No checkpoint published.")
+    (OUT / "DIVERGED").write_text(
+        "step=" + str(step) + " " + DIVERGENCE_GUARD.reason(),
+        encoding="utf-8")
+    raise SystemExit("G0l FAILED: training diverged; nothing published")
+
 # ============================================================================
 # UPLOAD THE CHECKPOINT AS A DATASET
 # ============================================================================
@@ -837,7 +982,7 @@ log(f"[pretrain] done at step {step}")
 #
 # So we upload it as a DATASET, and ARM 3 ATTACHES it as a read-only input.
 # The slug is karthikeyanv2k/dk-pretrain-s7331-ckpt.
-if step > 0:
+if step > 0 and UPLOAD_CKPT:
     stage = Path("/kaggle/working/ckpt_ds")
     if stage.exists():
         shutil.rmtree(stage)
@@ -854,9 +999,70 @@ if step > 0:
     _tokfile = Path("/root/.kaggle/access_token")
     if _tokfile.exists():
         os.environ["KAGGLE_API_TOKEN"] = str(_tokfile)
-    r = subprocess.run([sys.executable, "-m", "kaggle", "datasets", "create",
-                        "-p", str(stage), "-r", "zip", "--dir-mode", "zip"],
-                       capture_output=True, text=True)
-    log(f"DATASET_CREATE (checkpoint) rc {r.returncode}")
+    #
+    # UPLOAD THE CHECKPOINT - AND THEN PROVE IT LANDED.
+    #
+    # `kaggle datasets create` on an EXISTING slug returns rc=0 and does
+    # NOTHING. It does not error, it does not update, it does not warn.
+    # The old code logged `DATASET_CREATE (checkpoint) rc 0` and moved on,
+    # so a re-run of ARM 1 could leave the OLD checkpoint on Kaggle while
+    # the log said everything was fine - and ARM 3 (the SFT) attaches this
+    # dataset BY SLUG, so it would have trained on the PREVIOUS model
+    # without a single error message.
+    #
+    # `datasets version` returns rc=0 immediately while the upload is still
+    # running, so the check has to POLL until the uploaded size matches the
+    # staged size.
+    _slug = "karthikeyanv2k/dk-pretrain-s7331-ckpt"
+    _want = (stage / "latest.pt").stat().st_size
+    # KAG_CLI, not [sys.executable, "-m", "kaggle"]: see G0k above. On the
+    # Kaggle image the `-m kaggle` form is broken and every one of these four
+    # calls returned rc=1 with "No module named kaggle.__main__".
+    _exists = subprocess.run(
+        [*KAG_CLI, "datasets", "list", "-m", "-v",
+         "--page-size", "100"], capture_output=True, text=True)
+    if _slug in (_exists.stdout or ""):
+        log("  checkpoint dataset exists -> using `datasets version`")
+        r = subprocess.run([*KAG_CLI, "datasets",
+                            "version", "-p", str(stage), "-r", "zip",
+                            "--dir-mode", "zip"],
+                           capture_output=True, text=True)
+    else:
+        r = subprocess.run([*KAG_CLI, "datasets",
+                            "create", "-p", str(stage), "-r", "zip",
+                            "--dir-mode", "zip"],
+                           capture_output=True, text=True)
+    log(f"DATASET_UPLOAD (checkpoint) rc {r.returncode}")
     print((r.stdout or "")[-1200:], flush=True)
     print((r.stderr or "")[-1200:], flush=True)
+
+    _got = -1
+    _deadline = time.time() + 900
+    _last = -1
+    while time.time() < _deadline:
+        try:
+            r2 = subprocess.run([*KAG_CLI, "datasets",
+                                 "files", _slug, "--format", "json"],
+                                capture_output=True, text=True)
+            _j = (r2.stdout or "")
+            _i0 = _j.find("[")
+            if _i0 >= 0:
+                for _f in json.JSONDecoder().raw_decode(_j[_i0:])[0] or []:
+                    if _f.get("name") == "latest.pt":
+                        _got = int(_f.get("size", 0))
+        except Exception as e:
+            print(f"  checkpoint upload verification error: {e}", flush=True)
+        if _got == _want:
+            break
+        if _got != _last:
+            print(f"  ... checkpoint dataset has {_got} B, staged {_want} B - "
+                  f"waiting for the upload", flush=True)
+            _last = _got
+        time.sleep(20)
+    print(f"CKPT_UPLOAD_VERIFY staged={_want} on_kaggle={_got}", flush=True)
+    if _want and _got != _want:
+        raise SystemExit(
+            "CKPT_UPLOAD_VERIFY FAILED - the checkpoint dataset on Kaggle does "
+            f"not contain the checkpoint this arm produced (staged {_want} B, "
+            f"on Kaggle {_got} B). ARM 3 would train on a STALE checkpoint.")
+    print("CKPT_UPLOAD_VERIFY OK", flush=True)

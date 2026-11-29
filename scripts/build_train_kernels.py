@@ -96,18 +96,119 @@ materialises the code_file next to kernel.py.
 """
 import os, sys, json, subprocess, shutil, random, math, time
 from pathlib import Path
-
 import numpy as np
 import torch
 import torch.nn as nn
+
+# ---------------------------------------------------------------------------
+# GATE G0k: HOW TO INVOKE THE KAGGLE CLI ON THIS MACHINE
+#
+# MEASURED (2026-11-29): on the Kaggle image, `sys.executable` is
+# /usr/bin/python3 with kaggle 2.0.2 installed, and that package has NO
+# `__main__` module. `[sys.executable, "-m", "kaggle", ...]` therefore fails
+# with
+#     "No module named kaggle.__main__; 'kaggle' is a package and cannot be
+#      directly executed"
+# and rc=1. All three pretrain arms hit this: they trained, they reported
+# kernel status COMPLETE, and they uploaded NO checkpoint dataset - so the
+# SFT arm could never start and the runner polled forever.
+#
+# The CORPUS kernels do it correctly: they pip-upgrade kaggle and then call
+# the `kaggle` CONSOLE SCRIPT by name, which works on the Kaggle image.
+#
+# So: resolve the invocation at RUN TIME and verify it works, rather than
+# assuming one form is portable. And do it BEFORE the training starts, so a
+# broken CLI costs 20 seconds instead of four GPU-hours.
+KAG_CLI = None
+_KAG_CANDIDATES = []
+_w = shutil.which("kaggle")
+if _w:
+    _KAG_CANDIDATES.append([_w])
+_KAG_CANDIDATES.append([sys.executable, "-m", "kaggle"])
+for _cand in _KAG_CANDIDATES:
+    try:
+        _r = subprocess.run([*_cand, "--version"], capture_output=True,
+                            text=True, timeout=180)
+    except Exception:
+        continue
+    if _r.returncode == 0:
+        KAG_CLI = _cand
+        break
+if KAG_CLI is None:
+    raise SystemExit("G0k FAILED: no usable Kaggle CLI invocation. Tried "
+                     + " | ".join(" ".join(c) for c in _KAG_CANDIDATES))
+print(f"  G0k kaggle cli: {' '.join(KAG_CLI)}", flush=True)
+
+# ---------------------------------------------------------------------------
+# GATE G0l: THE DIVERGENCE GUARD
+#
+# MEASURED (2026-11-29): all three pretrain arms DIVERGED. The loss started
+# at ~10.30 nats (random-init for a 32,768-token vocabulary is
+# ln(32768) = 10.398), descended to 6.12 by step 130, and then rose
+# monotonically to 41.0 nats, finishing at 25.8. A model with a 25-nat loss
+# is far worse than uniform. `COMPLETE` means the kernel ran the step
+# schedule; it does not mean the training worked - and the arms each burned
+# four GPU-hours producing a worthless checkpoint.
+#
+# The guard is the same code as df_lite/scripts/detect_divergence.py, whose
+# selftest runs the REAL healthy P4 craft run as a negative control (it does
+# not fire; the healthy run's worst excursion above its own running minimum
+# is 0.53 nats against a 1.00 threshold) and the three REAL diverged
+# deltakeep arms as a positive control (all three fire, at step 270 of 5,444
+# - 5% of the run).
+#
+# Two independent clauses, each needing 3 consecutive logged windows:
+#   A. the loss has walked >1.0 nat above the run's own best value
+#   B. the loss is worse than uniform by >1.0 nat
+# The streak requirement is the noise guard: one bad window is not divergence.
+class DivergenceGuard:
+    def __init__(self, vocab_size, min_excursion=1.0, consecutive=3,
+                 min_step=200, uniform_margin=1.0):
+        self.vocab_size = int(vocab_size)
+        self.min_excursion = float(min_excursion)
+        self.consecutive = int(consecutive)
+        self.min_step = int(min_step)
+        self.uniform_margin = float(uniform_margin)
+        self.random_loss = math.log(self.vocab_size) if vocab_size > 1 else 0.0
+        self.best = float("inf")
+        self.streak_a = 0
+        self.streak_b = 0
+
+    def update(self, step, loss):
+        loss = float(loss)
+        if step >= self.min_step:
+            if self.best < float("inf") and loss > self.best + self.min_excursion:
+                self.streak_a += 1
+            else:
+                self.streak_a = 0
+            if loss > self.random_loss + self.uniform_margin:
+                self.streak_b += 1
+            else:
+                self.streak_b = 0
+        if loss < self.best:
+            self.best = loss
+        return (self.streak_a >= self.consecutive
+                or self.streak_b >= self.consecutive)
+
+    def reason(self):
+        return (f"best={self.best:.4f} (excursion threshold "
+                f"{self.best + self.min_excursion:.4f}); "
+                f"uniform={self.random_loss:.4f} (uniform threshold "
+                f"{self.random_loss + self.uniform_margin:.4f}); "
+                f"streaks a={self.streak_a} b={self.streak_b}")
 
 SEED = __SEED__
 SEAT = __SEAT__
 TOKENS = __TOKENS__
 STEPS = __STEPS__
 BATCH = __BATCH__
-LR = 3e-4
-LR_MIN = 3e-5
+LR = __LR__
+LR_MIN = __LR_MIN__
+# whether to publish the checkpoint as a Kaggle dataset at the end.
+# A PROBE arm sets this False: a probe exists to answer a question, and
+# publishing a checkpoint nobody asked for is how you end up with three
+# stale datasets that a later arm attaches by slug.
+UPLOAD_CKPT = __UPLOAD_CKPT__
 SEQ = 1024
 TOK_PER_STEP = 32768
 CKPT_EVERY = 250
@@ -459,6 +560,9 @@ model.train()
 t0 = time.time()
 micros = 0
 losses = []
+# GATE G0l: the divergence guard (see the class above)
+DIVERGENCE_GUARD = DivergenceGuard(vocab_size=32000)
+DIVERGED = False
 
 while step < steps:
     x, y = corpus.next_batch(BATCH)
@@ -492,6 +596,19 @@ while step < steps:
             ml = sum(losses[-100:]) / max(1, len(losses[-100:]))
             log(f"  step {step}/__STEPS__ loss {ml:.4f} "
                 f"lr {lr_at(step):.2e} {tps:.0f} tok/s vram {vram:.2f}GB")
+            # GATE G0l: stop a diverged run NOW, not four GPU-hours later.
+            #
+            # The three arms of 2026-11-29 all reported COMPLETE with a loss
+            # of 25-51 nats. A COMPLETE kernel that diverged is worse than a
+            # failed one, because a failed one is obvious.
+            if DIVERGENCE_GUARD.update(step, ml):
+                DIVERGED = True
+                log(f"  G0l DIVERGENCE DETECTED at step {step}: "
+                    f"{DIVERGENCE_GUARD.reason()}")
+                log("  G0l FAILED: aborting. The checkpoint will NOT be "
+                    "uploaded, because a diverged checkpoint is worse than "
+                    "no checkpoint.")
+                break
             t0, micros = time.time(), 0
 
         if step % CKPT_EVERY == 0 or step == steps:
@@ -516,6 +633,16 @@ while step < steps:
 
 log(f"[pretrain] done at step {step}")
 
+if DIVERGED:
+    # A diverged run must NOT publish a checkpoint. A garbage checkpoint that
+    # exists is worse than no checkpoint: the SFT arm attaches it by slug and
+    # would train on it without a single error message.
+    log("[pretrain] ABORTED BY G0l (divergence). No checkpoint published.")
+    (OUT / "DIVERGED").write_text(
+        "step=" + str(step) + " " + DIVERGENCE_GUARD.reason(),
+        encoding="utf-8")
+    raise SystemExit("G0l FAILED: training diverged; nothing published")
+
 # ============================================================================
 # UPLOAD THE CHECKPOINT AS A DATASET
 # ============================================================================
@@ -526,7 +653,7 @@ log(f"[pretrain] done at step {step}")
 #
 # So we upload it as a DATASET, and ARM 3 ATTACHES it as a read-only input.
 # The slug is __CKPT_SLUG__.
-if step > 0:
+if step > 0 and UPLOAD_CKPT:
     stage = Path("/kaggle/working/ckpt_ds")
     if stage.exists():
         shutil.rmtree(stage)
@@ -559,17 +686,20 @@ if step > 0:
     # staged size.
     _slug = "__CKPT_SLUG__"
     _want = (stage / "latest.pt").stat().st_size
+    # KAG_CLI, not [sys.executable, "-m", "kaggle"]: see G0k above. On the
+    # Kaggle image the `-m kaggle` form is broken and every one of these four
+    # calls returned rc=1 with "No module named kaggle.__main__".
     _exists = subprocess.run(
-        [sys.executable, "-m", "kaggle", "datasets", "list", "-m", "-v",
+        [*KAG_CLI, "datasets", "list", "-m", "-v",
          "--page-size", "100"], capture_output=True, text=True)
     if _slug in (_exists.stdout or ""):
         log("  checkpoint dataset exists -> using `datasets version`")
-        r = subprocess.run([sys.executable, "-m", "kaggle", "datasets",
+        r = subprocess.run([*KAG_CLI, "datasets",
                             "version", "-p", str(stage), "-r", "zip",
                             "--dir-mode", "zip"],
                            capture_output=True, text=True)
     else:
-        r = subprocess.run([sys.executable, "-m", "kaggle", "datasets",
+        r = subprocess.run([*KAG_CLI, "datasets",
                             "create", "-p", str(stage), "-r", "zip",
                             "--dir-mode", "zip"],
                            capture_output=True, text=True)
@@ -582,7 +712,7 @@ if step > 0:
     _last = -1
     while time.time() < _deadline:
         try:
-            r2 = subprocess.run([sys.executable, "-m", "kaggle", "datasets",
+            r2 = subprocess.run([*KAG_CLI, "datasets",
                                  "files", _slug, "--format", "json"],
                                 capture_output=True, text=True)
             _j = (r2.stdout or "")
@@ -614,7 +744,11 @@ def build_pretrain_kernel(arm: str, seed: int, seat: bool,
                            tokens: int = 178_416_000,
                            batch: int = 8,
                            ckpt_owner: str = "karthikeyanv2k",
-                           ckpt_title: str = "") -> str:
+                           ckpt_title: str = "",
+                           lr: float = 3e-4,
+                           lr_min: float = 3e-5,
+                           upload_ckpt: bool = True,
+                           steps_override: int = 0) -> str:
     # the retention + model sources, with the config forced to 96M
     retention = strip_future(RETENTION_SRC)
     model_src = strip_future(MODEL_SRC)
@@ -632,31 +766,34 @@ def build_pretrain_kernel(arm: str, seed: int, seat: bool,
     model_src = model_src.replace(
         "            from seat import SeatAddress",
         "            SeatAddress = None")
-    steps = tokens // 32768
+    steps = steps_override if steps_override else tokens // 32768
     if not ckpt_title:
         ckpt_title = f"dk {arm} ckpt"
     ckpt_slug = f"{ckpt_owner}/{ckpt_title.replace(' ', '-')}"
-    return (PRETRAIN_KERNEL
-            .replace("__ARM__", str(arm))
-            .replace("__SEED__", str(seed))
-            .replace("__SEAT__", str(seat))
-            .replace("__TOKENS__", str(tokens))
-            .replace("__STEPS__", str(steps))
-            .replace("__BATCH__", str(batch))
-            .replace("__CKPT_TITLE__", ckpt_title)
-            .replace("__CKPT_SLUG__", ckpt_slug)
-        + retention
-        + "\n\n"
-        + model_src
-        + PRETRAIN_FOOTER
-            .replace("__ARM__", str(arm))
-            .replace("__SEED__", str(seed))
-            .replace("__SEAT__", str(seat))
-            .replace("__TOKENS__", str(tokens))
-            .replace("__STEPS__", str(steps))
-            .replace("__BATCH__", str(batch))
-            .replace("__CKPT_TITLE__", ckpt_title)
-            .replace("__CKPT_SLUG__", ckpt_slug))
+    common = {
+        "__ARM__": str(arm),
+        "__SEED__": str(seed),
+        "__SEAT__": str(seat),
+        "__TOKENS__": str(tokens),
+        "__STEPS__": str(steps),
+        "__BATCH__": str(batch),
+        "__LR__": repr(float(lr)),
+        "__LR_MIN__": repr(float(lr_min)),
+        "__UPLOAD_CKPT__": repr(bool(upload_ckpt)),
+        "__CKPT_TITLE__": ckpt_title,
+        "__CKPT_SLUG__": ckpt_slug,
+    }
+
+    def fill(text: str) -> str:
+        for k, v in common.items():
+            text = text.replace(k, v)
+        return text
+
+    return (fill(PRETRAIN_KERNEL)
+            + retention
+            + "\n\n"
+            + model_src
+            + fill(PRETRAIN_FOOTER))
 
 
 def main() -> None:
@@ -665,6 +802,19 @@ def main() -> None:
     ap.add_argument("--arm", default="")
     ap.add_argument("--push", action="store_true")
     ap.add_argument("--tokens", type=int, default=178_416_000)
+    ap.add_argument("--lr", type=float, default=3e-4,
+                    help="the peak learning rate. MEASURED: at 3e-4 this "
+                         "architecture DIVERGES (loss 10.30 -> 41.0 nats, "
+                         "2026-11-29); the divergence starts during the warmup "
+                         "at LR ~1.4e-4. A probe at a lower LR tests whether "
+                         "the architecture can train at all.")
+    ap.add_argument("--probe", action="store_true",
+                    help="build a PROBE kernel: arm 'lrprobe', a short run, "
+                         "and NO checkpoint publication (a probe exists to "
+                         "answer a question, and publishing a checkpoint "
+                         "nobody asked for is how you get stale datasets that "
+                         "a later arm attaches by slug)")
+    ap.add_argument("--probe-steps", type=int, default=800)
     ap.add_argument("--i-have-permission", action="store_true",
                     help="the family account owners have agreed to writes "
                          "on their accounts (needed only if an arm is "
@@ -677,13 +827,19 @@ def main() -> None:
     arms = ARMS if (a.all or not a.arm) else [
         x for x in ARMS if x[1] == a.arm or x[0] == a.arm]
 
+    if a.probe:
+        arms = [("main", "lrprobe", "pretrain", 13, False)]
+
     for alias, arm, mode, seed, seat in arms:
         owner = ACCOUNT_OWNER[alias]
         out_dir = ROOT / "kaggle" / f"dk-{arm}"
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        code = build_pretrain_kernel(arm, seed, seat, a.tokens,
-                                     ckpt_owner=owner)
+        code = build_pretrain_kernel(
+            arm, seed, seat, a.tokens, ckpt_owner=owner,
+            lr=a.lr,
+            upload_ckpt=not a.probe,
+            steps_override=a.probe_steps if a.probe else 0)
         (out_dir / "kernel.py").write_text(code, encoding="utf-8")
 
         title = f"dk {arm}"
