@@ -52,6 +52,48 @@ refused by Kaggle's "Maximum batch CPU session count of 5 reached" and is queued
 retry. `scripts/pipeline_runner.py` is running in the background and will push it, verify
 each dataset, then push the three training arms and finally the SFT arm.
 
+> ## ⛔ STOP — READ THIS BEFORE RUNNING ANYTHING (updated 2026-11-30)
+>
+> **The pretraining arms DIVERGED, and the learning rate is NOT the fix.**
+> All three arms at LR 3e-4 diverged. The full **5,444-step re-run at LR 3e-5
+> diverged too** — the divergence guard G0l fired at **step 1530** and
+> deliberately published **no checkpoint**. The earlier claim that "3e-5 trains
+> cleanly" came from an **800-step probe that was ~1.9× too short** to reach
+> the failure it was meant to exclude; the full run falsified it.
+>
+> **Consequences for anyone following this instruction:**
+>
+> 1. **Do NOT launch the three training arms.** The watcher correctly refused to
+>    advance, so no quota was spent on arms 2 and 4. Do not restart it.
+> 2. **Do NOT record 3e-5 as a fix.** A lower learning rate **delays** the
+>    onset (the minimum moves from step 130 to step 570) and **does not remove
+>    it**.
+> 3. **Do NOT spend quota on another learning-rate sweep**, and do **not**
+>    trust the two-point 3e-6 extrapolation. It is explicitly marked
+>    unverified in `docs/PRETRAIN_DIVERGENCE.md` §3.2, and it is exactly the
+>    reasoning that produced the previous wrong answer.
+> 4. **The mechanism is still open.** Three candidate causes have been
+>    *measured and ruled out*: the corpus (independently verified), the
+>    optimizer's step size (the Adam update ratio is bounded and shrinking,
+>    and one real optimizer step still improves held-out loss), and the
+>    retention state's explosion (measured: max ‖S‖ = 19.5 against a bound of
+>    200 — closed as a negative result).
+> 5. **The next step is free.** The probes in `runs/` are **read-only**
+>    and cost **0 GPU-hours**:
+>    `_diag_dk_onset.py`, `_diag_dk_census.py`, `_diag_dk_state.py`,
+>    `_diag_dk_drift2.py` (the CORRECTED geometry probe),
+>    `_diag_dk_tie_check.py` and `_diag_dk_names.py` (the two checks that
+>    found the measurement defects). They are also **the only probes you may
+>    trust for diagnostics**: the local `data/v3` corpus has **drifted** from
+>    the published one (a different tokenizer), so any probe reading `data/v3`
+>    is measuring the wrong function. Use `runs/corpus_real/`.
+>
+>    ⚠ `runs/_diag_dk_drift.py` is the **DEFECTIVE v1** and is kept only for
+>    provenance. Do not use its conclusions; use `_diag_dk_drift2.py`.
+>
+> **Read `docs/PRETRAIN_DIVERGENCE.md` first.** It carries the original claim,
+> the measurement that falsified it, and the correction, side by side.
+
 ## HARD RULES — never break these
 
 1. **$0. No local GPU.** Local CPU work only, max 2 threads, never saturate the machine.
@@ -73,6 +115,15 @@ each dataset, then push the three training arms and finally the SFT arm.
 
 ## 0. THE ONE COMMAND THAT MATTERS — the pipeline runner
 
+> **⛔ THE RUNNER MUST NOT BE STARTED (2026-11-30).** Step 4 below pushes the
+> three pretraining arms, and **those arms diverge**. The watcher correctly
+> refused to advance past the failed arm, so arms 2 and 4 were never pushed and
+> no quota was spent on them. **Starting the runner now would re-launch a
+> known-divergent experiment.** Steps 1–3 (the corpus builds and their
+> verification) are complete and public; steps 4–5 must not run until the
+> mechanism is known. See the STOP box above and
+> `docs/PRETRAIN_DIVERGENCE.md`.
+
 It is already running in the background. Its log is `runs/pipeline.log`.
 
 ```powershell
@@ -87,6 +138,11 @@ start it:
 python scripts\pipeline_runner.py --interval 60
 ```
 
+> **⛔ DO NOT RUN THAT.** It is idempotent for the *corpus* work, but its step
+> 4 pushes the three pretraining arms. Use the runner's **read-only** status
+> path instead (`python scripts\status.py`), and run the zero-GPU probes in
+> `runs/`.
+
 It is idempotent and safe to re-run. It does, in order:
 
 1. pushes any corpus kernel that is not running (a push refused with
@@ -97,10 +153,11 @@ It is idempotent and safe to re-run. It does, in order:
    bytes actually uploaded match the token count `meta.json` claims, `digit_atom` is
    true, `leak_found` is false, `PASS` is true, and the token count is within 10% of the
    target;
-4. once all 6 are verified: builds and pushes **ARM 1** (`pretrain-s13`),
-   **ARM 2** (`pretrain-s7331`) and **ARM 4** (`pretrain-seat`);
-5. once ARM 1's checkpoint dataset `karthikeyanv2k/dk-pretrain-s13-ckpt` exists:
-   builds and pushes **ARM 3** (`sft`).
+4. ⛔ **once all 6 are verified: builds and pushes ARM 1 (`pretrain-s13`),
+   ARM 2 (`pretrain-s7331`) and ARM 4 (`pretrain-seat`)** — **DIVERGED. DO NOT RUN.**
+5. ⛔ once ARM 1's checkpoint dataset `karthikeyanv2k/dk-pretrain-s13-ckpt` exists:
+   builds and pushes **ARM 3** (`sft`) — **DO NOT RUN: ARM 1 never produced a
+   checkpoint, so this condition can never be met.**
 
 ## 1. READ-ONLY RECONNAISSANCE (first — no writes)
 

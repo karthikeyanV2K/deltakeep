@@ -739,6 +739,29 @@ downloaded from the failed run (`runs/s13_output/ckpts/`):
 **That is a testable prediction, and it is free to test** — see §5.2, the
 preregistered geometry test.
 
+<!-- WITHDRAWN 2026-11-30 BEGIN -->
+> **⚠ The "flat direction" hypothesis is FALSIFIED (2026-11-30).** The
+> paragraph above predicted a **flat** direction and is **wrong about the
+> shape**. The geometry test was run (§3.5) and its **mandatory random-direction
+> control** settles it: the drift direction raises the loss **several times
+> more** than random directions of the **same length**. The surface along the
+> drift is **curved, not flat** (the quadratic fit beats the linear fit by a
+> wide margin, with positive curvature). The prediction is therefore withdrawn in its original wording.
+>
+> **What survives:** the diagnosis that this is a slow drift with downhill
+> individual steps; the exclusions (corpus, optimiser, single-step catastrophe,
+> unbounded state); and the instruction to look at the geometry before buying
+> gradient steps. **What does not survive:** the word "flat", and the
+> inference that the fix must be architectural.
+>
+> **What the control changed:** a measurement with no control cannot tell
+> *"this direction is special"* from *"every direction is like this"*. The
+> "flat direction" reading was available from the very first geometry run — the
+> curve rose, it was simply never compared with anything. §3.5 records the
+> corrected probe, and the three measurement defects that had to be fixed
+> before the control could be believed at all.
+<!-- WITHDRAWN 2026-11-30 END -->
+
 ### 5.2 The geometry test (`runs/_diag_dk_drift.py`) — preregistered 2026-11-30
 
 The live facts after §3.4 are: **every individual optimizer step still

@@ -247,6 +247,16 @@ MODEL:    305M hybrid (d1024 L20 H16, 9 retention + 3 local-attn, tied head)
 TOKENS:   ~1.2B (the corpus v3 build)
 STEPS:    ~36,000 at eff 32,768 tok/step  = 1.18B tokens
 LR:       3e-4 -> 3e-5 cosine, warmup 500 (the existing S1 fix)
+          ^^ **WITHDRAWN 2026-11-30. The learning rate is NOT the fix.**
+          The full 5,444-step re-run at 3e-5 DIVERGED (G0l fired at step
+          1530). Lowering the LR DELAYED the onset (minimum at step 570
+          instead of 130) and did not remove it. The optimizer's step size
+          is ruled out by measurement, the corpus is exonerated, and the
+          retention-state explosion is closed (max |S| 19.5 against a bound
+          of 200). The mechanism is still OPEN.
+          **Do not launch this phase until the mechanism is known** - see
+          `docs/PRETRAIN_DIVERGENCE.md` sections 3.2-3.4 and 5.2. In
+          particular, do NOT trust the two-point 3e-6 extrapolation.
 AMP:      bf16 on Ampere, fp16+scaler on T4 (Turing has no bf16 tensor cores)
 PRECISION: bf16 autocast, fp32 master weights (existing contract)
 GRAD CKPT: on for the 305M (memory)

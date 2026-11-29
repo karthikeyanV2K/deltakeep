@@ -1,5 +1,42 @@
 """WHY does the deltakeep pretrain diverge? THE GEOMETRY TEST. 0 GPU-hours.
 
+==========================================================================
+PROVENANCE - THIS IS THE DEFECTIVE v1. IT IS KEPT FOR THE RECORD.
+==========================================================================
+Do NOT use this script's conclusions. It contains THREE MEASUREMENT
+DEFECTS, all of which were found by checks rather than by reading, and
+all of which are fixed in `runs/_diag_dk_drift2.py`:
+
+  DEFECT 1  The output head and the embedding are the SAME tensor
+            (`model/model.py` line 155: `self.head.weight =
+            self.embed.weight`), but the state dict carries BOTH keys.
+            When this script moved only "embed.weight" and called
+            `load_state_dict`, the UNCHANGED "head.weight" was written
+            into the shared parameter afterwards - so the "embed" group
+            moved NOTHING and reported a rise of exactly +0.0000. That
+            was read as "embed carries 0.0% of the rise", which was an
+            ARTEFACT. Proven by `runs/_diag_dk_tie_check.py`.
+
+  DEFECT 2  `named_parameters()` yields 121 unique tensors;
+            `state_dict()` yields 129 keys. This script built its
+            direction from the state dict and took |d| over all 129,
+            counting the tied tensor TWICE (|d| = 17.8869 instead of
+            15.8598). The random-direction control was voided as well:
+            independent random values were drawn for the two aliases
+            and only one survived the load. Proven by
+            `runs/_diag_dk_names.py`.
+
+  DEFECT 3  The Taylor check compared `grad(base).d` computed on
+            FINEWEB-EVAL against the linear coefficient of the
+            MIX-WEIGHTED curve - two different functions. On a
+            like-for-like basis they agree to 4%; the "failure" was an
+            objective mismatch, not a physics disagreement.
+
+The output of THIS script is preserved at `runs/dk_drift_v1_tiedefect.json`.
+**Do not "fix" this script**: it is kept byte-compatible with the run
+that produced that file, so the record stays reproducible. The corrected
+probe is `runs/_diag_dk_drift2.py`.
+
 WHAT IS ALREADY ESTABLISHED (runs/_diag_dk_census.py, runs/_diag_dk_state.py)
 =============================================================================
 * The held-out loss RISES across the checkpoints

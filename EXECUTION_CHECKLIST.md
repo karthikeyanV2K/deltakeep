@@ -183,3 +183,13 @@ that. The USB drive reads at ~2 MB/s.
 
 *While the corpus rebuilds: nothing left to write. The pipeline is complete
 end-to-end and every gate is green. Next action is Phase 1.5 (pretrain).*
+
+> **UPDATE 2026-11-30 — Phase 1.5 was attempted and it DIVERGED.** The
+> pretraining arms at LR 3e-4 diverged, and so did the full 5,444-step re-run
+> at LR 3e-5. The learning rate is **not** the fix and must not be recorded
+> as one. The mechanism is still open, three candidate causes have been
+> measured and ruled out, and **no GPU run should be launched until the
+> mechanism is known.** See `docs/PRETRAIN_DIVERGENCE.md` (§3.2 the
+> falsification, §3.3 the corpus drift, §3.4 what was ruled out, §5.2 the
+> preregistered geometry test) — and note that the four zero-GPU probes in
+> `runs/` are **read-only** and cost nothing.

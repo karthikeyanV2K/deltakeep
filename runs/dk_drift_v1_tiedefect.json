@@ -1,0 +1,458 @@
+{
+  "torch": "2.14.1+cu130",
+  "priority": "Win32 BELOW_NORMAL_PRIORITY_CLASS",
+  "quick": false,
+  "checkpoints": {},
+  "d0_validation": {
+    "step_1000.pt": {
+      "per_source": {
+        "fineweb": 7.331394672393799,
+        "python": 7.5388078689575195,
+        "wikipedia": 7.093006610870361,
+        "instructions": 7.7798752784729,
+        "stories": 5.7514801025390625,
+        "drills": 1.9807403087615967
+      },
+      "mix_weighted": 6.42248376809696,
+      "embedded": 6.135386042594909,
+      "gap": 0.2870977255020506,
+      "covered_weight": 1.0001
+    },
+    "step_1250.pt": {
+      "per_source": {
+        "fineweb": 7.614775657653809,
+        "python": 7.999996185302734,
+        "wikipedia": 7.436708927154541,
+        "instructions": 8.128678321838379,
+        "stories": 5.85490083694458,
+        "drills": 1.6176247596740723
+      },
+      "mix_weighted": 6.62553416622983,
+      "embedded": 6.602123575210571,
+      "gap": 0.023410591019258575,
+      "covered_weight": 1.0001
+    },
+    "step_1500.pt": {
+      "per_source": {
+        "fineweb": 7.90479040145874,
+        "python": 8.34024715423584,
+        "wikipedia": 7.755742073059082,
+        "instructions": 8.69294548034668,
+        "stories": 6.006405830383301,
+        "drills": 1.0133726596832275
+      },
+      "mix_weighted": 6.799929616785255,
+      "embedded": 6.673674812316895,
+      "gap": 0.12625480446836068,
+      "covered_weight": 1.0001
+    }
+  },
+  "d1_along_drift": {
+    "scan": [
+      {
+        "alpha": -1.0,
+        "per_source": {
+          "fineweb-EVAL": 7.762024879455566,
+          "drills-EVAL": 2.4564311504364014,
+          "python-EVAL": 7.798735618591309
+        },
+        "weighted": 6.716057202944249,
+        "covered_weight": 0.7102
+      },
+      {
+        "alpha": -0.5,
+        "per_source": {
+          "fineweb-EVAL": 7.802425384521484,
+          "drills-EVAL": 1.5421226024627686,
+          "python-EVAL": 7.480971813201904
+        },
+        "weighted": 6.50974136102505,
+        "covered_weight": 0.7102
+      },
+      {
+        "alpha": -0.25,
+        "per_source": {
+          "fineweb-EVAL": 7.822329044342041,
+          "drills-EVAL": 1.3964976072311401,
+          "python-EVAL": 7.359346389770508
+        },
+        "weighted": 6.474130240201077,
+        "covered_weight": 0.7102
+      },
+      {
+        "alpha": 0.0,
+        "per_source": {
+          "fineweb-EVAL": 7.8721232414245605,
+          "drills-EVAL": 1.3600616455078125,
+          "python-EVAL": 7.303150653839111
+        },
+        "weighted": 6.489830576779305,
+        "covered_weight": 0.7102
+      },
+      {
+        "alpha": 0.25,
+        "per_source": {
+          "fineweb-EVAL": 7.946165084838867,
+          "drills-EVAL": 1.3467165231704712,
+          "python-EVAL": 7.301778793334961
+        },
+        "weighted": 6.534452952925032,
+        "covered_weight": 0.7102
+      },
+      {
+        "alpha": 0.5,
+        "per_source": {
+          "fineweb-EVAL": 8.032094955444336,
+          "drills-EVAL": 1.3613331317901611,
+          "python-EVAL": 7.336068630218506
+        },
+        "weighted": 6.597962790964289,
+        "covered_weight": 0.7102
+      },
+      {
+        "alpha": 0.75,
+        "per_source": {
+          "fineweb-EVAL": 8.12435531616211,
+          "drills-EVAL": 1.4575215578079224,
+          "python-EVAL": 7.3897318840026855
+        },
+        "weighted": 6.684811804335543,
+        "covered_weight": 0.7102
+      },
+      {
+        "alpha": 1.0,
+        "per_source": {
+          "fineweb-EVAL": 8.228742599487305,
+          "drills-EVAL": 1.722145676612854,
+          "python-EVAL": 7.470106601715088
+        },
+        "weighted": 6.8171156114741,
+        "covered_weight": 0.7102
+      },
+      {
+        "alpha": 1.5,
+        "per_source": {
+          "fineweb-EVAL": 8.538256645202637,
+          "drills-EVAL": 3.278756618499756,
+          "python-EVAL": 7.784194469451904
+        },
+        "weighted": 7.374605158892057,
+        "covered_weight": 0.7102
+      },
+      {
+        "alpha": 2.0,
+        "per_source": {
+          "fineweb-EVAL": 8.806944847106934,
+          "drills-EVAL": 5.331169128417969,
+          "python-EVAL": 8.320354461669922
+        },
+        "weighted": 8.039820282065138,
+        "covered_weight": 0.7102
+      }
+    ],
+    "fit": {
+      "n": 10,
+      "linear": [
+        0.43427126161742857,
+        6.639287511973176
+      ],
+      "quadratic": [
+        0.3534083115199948,
+        0.07369926810716373,
+        6.459001515218045
+      ],
+      "r2_linear": 0.6311612722249849,
+      "r2_quadratic": 0.9960295758095229,
+      "curvature_2a": 0.7068166230399896,
+      "vertex_alpha": -0.1042692909374233,
+      "quadratic_beats_linear": true
+    },
+    "d_short": "theta(1500)-theta(1250)",
+    "taylor": {
+      "grad_dot_d": 0.25790372088779634,
+      "curve_b": 0.07369926810716373,
+      "cos_grad_d": 0.0020287351836667934,
+      "grad_norm": 7.107180154397179,
+      "d_norm": 17.88689356162848,
+      "agree": false
+    }
+  },
+  "d2_per_group": {
+    "base_loss": 6.489830576779305,
+    "full_rise_at_1": 0.3272850346947953,
+    "groups": {
+      "embed(tied head)": {
+        "by_alpha": {
+          "-1.0": 6.489830576779305,
+          "0.5": 6.489830576779305,
+          "1.0": 6.489830576779305
+        },
+        "rise_at_1": 0.0,
+        "fraction_of_full": 0.0
+      },
+      "retention": {
+        "by_alpha": {
+          "-1.0": 6.932494145049339,
+          "0.5": 6.573103654354399,
+          "1.0": 6.702860069019765
+        },
+        "rise_at_1": 0.21302949224046053,
+        "fraction_of_full": 0.6508989707980933
+      },
+      "attn": {
+        "by_alpha": {
+          "-1.0": 6.523865778054764,
+          "0.5": 6.508498481816556,
+          "1.0": 6.55128261258118
+        },
+        "rise_at_1": 0.061452035801875304,
+        "fraction_of_full": 0.1877630483751922
+      },
+      "mlp": {
+        "by_alpha": {
+          "-1.0": 6.828453124123403,
+          "0.5": 6.6352373908453,
+          "1.0": 6.805673506923944
+        },
+        "rise_at_1": 0.3158429301446395,
+        "fraction_of_full": 0.9650393286059474
+      },
+      "norms": {
+        "by_alpha": {
+          "-1.0": 6.485386307626937,
+          "0.5": 6.492180278152856,
+          "1.0": 6.494613732998889
+        },
+        "rise_at_1": 0.004783156219584583,
+        "fraction_of_full": 0.014614649961141802
+      },
+      "other": {
+        "by_alpha": {
+          "-1.0": 6.267468751030752,
+          "0.5": 6.622501042956065,
+          "1.0": 6.766937237126966
+        },
+        "rise_at_1": 0.27710666034766085,
+        "fraction_of_full": 0.8466829551374766
+      }
+    }
+  },
+  "d5_random_direction_control": {
+    "scans": [
+      {
+        "seed": 1,
+        "scan": [
+          {
+            "alpha": -1.0,
+            "per_source": {
+              "fineweb-EVAL": 7.895130157470703,
+              "drills-EVAL": 1.3783955574035645,
+              "python-EVAL": 7.478793144226074
+            },
+            "weighted": 6.5363903412245525,
+            "covered_weight": 0.7102
+          },
+          {
+            "alpha": 0.0,
+            "per_source": {
+              "fineweb-EVAL": 7.8721232414245605,
+              "drills-EVAL": 1.3600616455078125,
+              "python-EVAL": 7.303150653839111
+            },
+            "weighted": 6.489830576779305,
+            "covered_weight": 0.7102
+          },
+          {
+            "alpha": 1.0,
+            "per_source": {
+              "fineweb-EVAL": 7.925754547119141,
+              "drills-EVAL": 1.37540864944458,
+              "python-EVAL": 7.496680736541748
+            },
+            "weighted": 6.558308462329865,
+            "covered_weight": 0.7102
+          },
+          {
+            "alpha": 2.0,
+            "per_source": {
+              "fineweb-EVAL": 8.047297477722168,
+              "drills-EVAL": 1.5049715042114258,
+              "python-EVAL": 8.00322437286377
+            },
+            "weighted": 6.743186771282172,
+            "covered_weight": 0.7102
+          }
+        ],
+        "rise_at_1": 0.06847788555056056,
+        "drop_at_minus1": 0.04655976444524779
+      },
+      {
+        "seed": 2,
+        "scan": [
+          {
+            "alpha": -1.0,
+            "per_source": {
+              "fineweb-EVAL": 7.902577877044678,
+              "drills-EVAL": 1.371315598487854,
+              "python-EVAL": 7.401204586029053
+            },
+            "weighted": 6.527319996634257,
+            "covered_weight": 0.7102
+          },
+          {
+            "alpha": 0.0,
+            "per_source": {
+              "fineweb-EVAL": 7.8721232414245605,
+              "drills-EVAL": 1.3600616455078125,
+              "python-EVAL": 7.303150653839111
+            },
+            "weighted": 6.489830576779305,
+            "covered_weight": 0.7102
+          },
+          {
+            "alpha": 1.0,
+            "per_source": {
+              "fineweb-EVAL": 7.913799285888672,
+              "drills-EVAL": 1.3910963535308838,
+              "python-EVAL": 7.536693096160889
+            },
+            "weighted": 6.560167959662297,
+            "covered_weight": 0.7102
+          },
+          {
+            "alpha": 2.0,
+            "per_source": {
+              "fineweb-EVAL": 8.031343460083008,
+              "drills-EVAL": 1.6825029850006104,
+              "python-EVAL": 8.081892967224121
+            },
+            "weighted": 6.780767354720815,
+            "covered_weight": 0.7102
+          }
+        ],
+        "rise_at_1": 0.0703373828829923,
+        "drop_at_minus1": 0.037489419854952466
+      },
+      {
+        "seed": 3,
+        "scan": [
+          {
+            "alpha": -1.0,
+            "per_source": {
+              "fineweb-EVAL": 7.901341915130615,
+              "drills-EVAL": 1.3775080442428589,
+              "python-EVAL": 7.475958347320557
+            },
+            "weighted": 6.539743777430584,
+            "covered_weight": 0.7102
+          },
+          {
+            "alpha": 0.0,
+            "per_source": {
+              "fineweb-EVAL": 7.8721232414245605,
+              "drills-EVAL": 1.3600616455078125,
+              "python-EVAL": 7.303150653839111
+            },
+            "weighted": 6.489830576779305,
+            "covered_weight": 0.7102
+          },
+          {
+            "alpha": 1.0,
+            "per_source": {
+              "fineweb-EVAL": 7.910830497741699,
+              "drills-EVAL": 1.3771063089370728,
+              "python-EVAL": 7.477650165557861
+            },
+            "weighted": 6.546021140350217,
+            "covered_weight": 0.7102
+          },
+          {
+            "alpha": 2.0,
+            "per_source": {
+              "fineweb-EVAL": 8.019899368286133,
+              "drills-EVAL": 1.5092666149139404,
+              "python-EVAL": 7.956446170806885
+            },
+            "weighted": 6.71896384186021,
+            "covered_weight": 0.7102
+          }
+        ],
+        "rise_at_1": 0.056190563570912566,
+        "drop_at_minus1": 0.04991320065127969
+      }
+    ],
+    "d_rise_at_1": 0.3272850346947953,
+    "random_mean_rise": 0.06500194400148847,
+    "ratio_d_over_random": 5.035003794460376
+  },
+  "d3_one_step_direction": {
+    "step_1000.pt": {
+      "grad_norm_preclip": 5.36253023147583,
+      "cos_step_d_short(theta1500-theta1250)": 0.4437977774663614,
+      "cos_step_d_long(theta1500-theta1000)": 0.5424486905389457,
+      "cos_grad_d_short": 0.0024664188423990405,
+      "cos_grad_d_long": 0.0026516599182494016
+    },
+    "step_1250.pt": {
+      "grad_norm_preclip": 7.0747294425964355,
+      "cos_step_d_short(theta1500-theta1250)": 0.6171997893456982,
+      "cos_step_d_long(theta1500-theta1000)": 0.6367956928814186,
+      "cos_grad_d_short": 0.0021859659989190462,
+      "cos_grad_d_long": 0.002835579652275511
+    },
+    "step_1500.pt": {
+      "grad_norm_preclip": 8.783527374267578,
+      "cos_step_d_short(theta1500-theta1250)": 0.6123001066603999,
+      "cos_step_d_long(theta1500-theta1000)": 0.5581328300624122,
+      "cos_grad_d_short": 0.0025717760837919035,
+      "cos_grad_d_long": 0.0031040058927466795
+    }
+  },
+  "d4_gradient_noise": {
+    "step_1000.pt": {
+      "n_batches": 6,
+      "mean_pairwise_cosine": 0.5316976609072073,
+      "median_pairwise_cosine": 0.5285751946907002,
+      "signal_fraction": 0.7589965212753658,
+      "mean_grad_norm": 9.846736802566605,
+      "per_group_mean_cosine": {
+        "embed(tied head)": 0.174985629939331,
+        "retention": 0.5642121094843028,
+        "attn": 0.6512939698506961,
+        "mlp": 0.5605148855116079,
+        "norms": 0.5305846447096965,
+        "other": null
+      }
+    },
+    "step_1250.pt": {
+      "n_batches": 6,
+      "mean_pairwise_cosine": 0.5933313046453489,
+      "median_pairwise_cosine": 0.5600966861810558,
+      "signal_fraction": 0.7975010204546585,
+      "mean_grad_norm": 13.177687766297062,
+      "per_group_mean_cosine": {
+        "embed(tied head)": 0.2156116634281202,
+        "retention": 0.6223671455479208,
+        "attn": 0.6727396334816798,
+        "mlp": 0.600385880859511,
+        "norms": 0.5704453656889928,
+        "other": null
+      }
+    },
+    "step_1500.pt": {
+      "n_batches": 6,
+      "mean_pairwise_cosine": 0.6038656645052548,
+      "median_pairwise_cosine": 0.5757192687754042,
+      "signal_fraction": 0.8048277137480007,
+      "mean_grad_norm": 16.04418747882087,
+      "per_group_mean_cosine": {
+        "embed(tied head)": 0.22836236960331,
+        "retention": 0.6287771075252204,
+        "attn": 0.6543322840621024,
+        "mlp": 0.6041870761587418,
+        "norms": 0.5730278232179284,
+        "other": null
+      }
+    }
+  }
+}
