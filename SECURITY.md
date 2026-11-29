@@ -185,6 +185,88 @@ For `family-acc3` and `family-acc4`, mint a new token the same way if those
 accounts are needed again. **They are not needed for the current pipeline** —
 every corpus build and every training arm runs on the owner's own account.
 
+---
+
+## 4d. UPDATE — the repository is PUBLISHED and verified clean (2026-11-29)
+
+The repository is now **PUBLIC** at
+<https://github.com/karthikeyanV2K/deltakeep>, under CC0-1.0, and it has been
+verified **by an anonymous reader** — not by the machine that made it.
+
+### The remote surgery
+
+The old repository's object store contained the pre-redaction blobs. A
+force-push replaces the ref but **does not remove the objects**, so those
+blobs stayed fetchable by SHA. The reliable fix is a fresh object store:
+
+| Action | Result |
+|---|---|
+| `gh repo rename deltakeep_pre_redaction` | the old repository, still **PRIVATE**, holds the old objects |
+| `gh repo create karthikeyanV2K/deltakeep --public` | a **fresh** public repository whose object store never contained them |
+| `git push -u origin master` + the tag | the rewritten, redacted history |
+
+The local repository's stale remote-tracking refs (`refs/remotes/origin/master`
+and `refs/remotes/origin/HEAD`) still pointed at the pre-redaction commit and
+were deleted with `git update-ref -d`. The publication gate **failed** while
+they existed — correctly, because those objects would have been pushed.
+
+### What the gate caught in this repository's own new files
+
+The gate was written by the same session that created the leak, and it found
+its own work:
+
+1. **Its own negative-control fixture.** The planted fake token was written
+   literally, so the scanner matched it inside the gate's own source file and
+   the gate failed on itself. The fixture is now **built** (`"KGAT_" + (...)`),
+   not written. A negative control that trips the gate it is testing is not a
+   control.
+2. **Three probe scripts** that contained a literal bogus token.
+3. **The publication scanner itself**, which had the three family account
+   names hard-coded. It now **reads them from `_private/redaction_map.json`**,
+   which is itself untracked.
+
+Items 2 and 3 had been committed. Because the publication commit had **not
+been pushed**, it was **amended** rather than rewritten — the literals left
+the history before anything reached the remote.
+
+### The verification that actually counts
+
+`runs/_verify_published_anonymous.py` clones the public repository with:
+
+- the git **credential helper emptied** (`-c credential.helper=`),
+- `GIT_TERMINAL_PROMPT=0`, and
+- `GIT_ASKPASS` pointing at a script that always fails,
+
+then scans **every blob** of the clone's history, checks that `parked/` and
+`_private/` appear in no commit, and tries to fetch the pre-redaction commit
+by SHA.
+
+**Measured result:**
+
+| Check | Result |
+|---|---|
+| anonymous clone | **SUCCEEDED** with no credential → the repository really is public |
+| commits reachable | 74 |
+| objects scanned | 831 |
+| credential or identity in any blob | **none** |
+| `parked/` in any commit | **no commit** |
+| `_private/` in any commit | **no commit** |
+| fetch pre-redaction commit `f80fe70` by SHA | **refused** |
+
+The clone succeeding *with the credential helper emptied* is the part that
+matters. `gh` is configured as git's credential helper and sends
+`Authorization: Basic` on plain git operations — so an earlier "anonymous"
+check made with `git` or `gh` was in fact **authenticated**, and would have
+reported "clean" regardless of what had been published.
+
+### The tokens in the published history
+
+The three tokens that were committed are in **no blob of the published
+history** — the history was rewritten, and the public repository's object
+store never contained them. They have also been **revoked** at Kaggle
+(§4b). Two independent things are therefore true: the credential is gone
+from the code, and the credential is dead.
+
 ## 5. The rules this produced
 
 > **A secret that has ever been committed must be treated as published.**
@@ -218,6 +300,22 @@ And, from the revocation itself — three more:
 > nothing.** That is what made it safe to probe the real revoke route with
 > real token values: only a request that could actually change something was
 > ever sent, and it was sent exactly once per token.
+
+And, from the publication itself — two more:
+
+> **A gate that cannot fail is not a gate; a gate that fails on itself is
+> not a control either.** The publication scanner was written to look for
+> credentials, and its own negative-control fixture, and three probe
+> scripts, and the scanner itself, contained credential-shaped strings. The
+> gate was right every time. The lesson is that *any* string that could
+> match your own detector has to be **constructed at runtime**, never
+> written into the source you are scanning.
+
+> **The reader's view is the only view that counts.** Everything before this
+> point verified the local repository. A local repository can be perfectly
+> clean while the published one is not — a force-push replaces the ref and
+> leaves the objects. The check that closes the loop is a **clone made with
+> no credential**, scanning every blob the server actually serves.
 
 ## 6. A note on the third-party identifiers
 
