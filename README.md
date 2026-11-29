@@ -13,6 +13,33 @@ FAIR FIGHT — equal 100M tokens, both 3050 steps, 96.1M vs 95.4M params
   decode latency:              62.4 vs 64.3 tok/s (parity)
 ```
 
+## This repository
+
+Released under **CC0-1.0** (see `LICENSE`; the upstream corpora keep their own
+terms — see `LICENSE-NOTES.md`).
+
+| | |
+|---|---|
+| code, results, preregistrations, analysis | this repository |
+| the six tokenized `corpus-v3-*` datasets | public on Kaggle (`karthikeyanv2k/corpus-v3-*`) |
+| the publication gate | `scripts/publish_gate.py` |
+| the security record | `SECURITY.md` |
+| the codebase analysis | `CODEBASE_ANALYSIS.md` |
+
+**Everything here is published under a gate that can fail.** `scripts/publish_gate.py`
+scans the tracked tree, the history, every other ref, and the remote; it also
+carries a **negative control** (`--self-test`) that plants a fake credential and
+asserts the scanner *finds* it. A gate that cannot be made to fail is not a gate,
+so its PASS is meaningless without one.
+
+```powershell
+python scripts\publish_gate.py --self-test --remote
+```
+
+The public history was verified from the **outside** — an anonymous clone with
+the git credential helper emptied, scanning every blob the server actually
+serves (`runs/_verify_published_anonymous.py`). Details in `SECURITY.md`.
+
 ## Architecture
 
 ```
