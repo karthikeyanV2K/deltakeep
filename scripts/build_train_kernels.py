@@ -745,7 +745,7 @@ def build_pretrain_kernel(arm: str, seed: int, seat: bool,
                            batch: int = 8,
                            ckpt_owner: str = "karthikeyanv2k",
                            ckpt_title: str = "",
-                           lr: float = 3e-4,
+                           lr: float = 3e-5,
                            lr_min: float = 3e-5,
                            upload_ckpt: bool = True,
                            steps_override: int = 0) -> str:
@@ -802,12 +802,17 @@ def main() -> None:
     ap.add_argument("--arm", default="")
     ap.add_argument("--push", action="store_true")
     ap.add_argument("--tokens", type=int, default=178_416_000)
-    ap.add_argument("--lr", type=float, default=3e-4,
-                    help="the peak learning rate. MEASURED: at 3e-4 this "
-                         "architecture DIVERGES (loss 10.30 -> 41.0 nats, "
-                         "2026-11-29); the divergence starts during the warmup "
-                         "at LR ~1.4e-4. A probe at a lower LR tests whether "
-                         "the architecture can train at all.")
+    ap.add_argument("--lr", type=float, default=3e-5,
+                    help="the peak learning rate. MEASURED (2026-11-29): at "
+                         "3e-4 this architecture DIVERGES (loss 10.30 -> 41.0 "
+                         "nats, three seeds, same onset at step 130-140 while "
+                         "the LR was still warming up at ~1.4e-4). A probe at "
+                         "3e-5 (karthikeyanv2k/dk-lrprobe, 800 steps) trained "
+                         "STABLY: 10.3475 -> 5.8814 at step 570 -> 6.1708, "
+                         "and the G0l divergence guard did not fire. 3e-5 is "
+                         "therefore the default: it is the only learning rate "
+                         "that has been MEASURED to work on this "
+                         "architecture.")
     ap.add_argument("--probe", action="store_true",
                     help="build a PROBE kernel: arm 'lrprobe', a short run, "
                          "and NO checkpoint publication (a probe exists to "

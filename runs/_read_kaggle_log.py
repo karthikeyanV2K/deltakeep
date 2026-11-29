@@ -13,7 +13,15 @@ src = pathlib.Path(sys.argv[1])
 t = src.read_text(encoding="utf-8", errors="replace")
 chunks = []
 for line in t.splitlines():
-    s = line.strip().lstrip(",")
+    s = line.strip()
+    # The Kaggle CLI prints a JSON ARRAY: the first line starts with "[{"
+    # and every later line starts with ",". The first line therefore holds
+    # the EARLIEST chunk - which is exactly where the startup gates print
+    # (G0k, G0d). A parser that only strips "," silently drops the first
+    # chunk, and with it the first gate's verdict.
+    if s.startswith("["):
+        s = s[1:]
+    s = s.lstrip(",")
     if not s.startswith("{"):
         continue
     try:

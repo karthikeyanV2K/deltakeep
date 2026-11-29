@@ -1,13 +1,19 @@
-# PRETRAIN DIVERGENCE — three arms, twelve GPU-hours, and nothing to show for it
+# PRETRAIN DIVERGENCE — three arms, twelve GPU-hours, and what the 36-minute probe bought
 
 **Date:** 2026-11-29
-**Status:** diagnosed, guarded, root cause not yet established.
+**Status:** diagnosed, guarded, **root cause narrowed to a learning-rate sensitivity**;
+the mechanism (why the architecture has one) is not yet established.
 **Artifacts:** the three arms' session logs (`kaggle/_log_pretrain-*.json`),
-the diagnosis scripts (`runs/_diag_dk_pretrain.py`,
-`runs/_diag_dk_divergence.py`), the validator
+the LR probe's log (`kaggle/_log_lrprobe.json`), the diagnosis scripts
+(`runs/_diag_dk_pretrain.py`, `runs/_diag_dk_divergence.py`), the validator
 (`runs/_validate_pretrain_kernel_fixes.py`, 34/34 PASS), and the archived
 loss series in df_lite
 (`data/fixtures/diverged_deltakeep_pretrain.json`).
+
+**One-line answer:** the architecture is **not** fundamentally untrainable. At
+LR 3e-5 it trains cleanly to 5.88 nats and holds. At 3e-4 it walks away from
+its own minimum. The default learning rate has been changed to the measured
+value. The mechanism behind the sensitivity is still open.
 
 ---
 
@@ -167,10 +173,9 @@ state's magnitude and the gradient with respect to the *read* path shrinks.
 That is an unbounded direction in the parameter space, which is exactly the
 shape of a run that walks away from its own minimum and does not come back.
 
-This is a hypothesis with a clear prediction — **a lower learning rate should
-fix it, or at least move the onset much later** — and it is being tested now
-by a 800-step probe at LR 3e-5 (`karthikeyanv2k/dk-lrprobe`, pushed
-2026-11-29). The probe publishes no checkpoint.
+This was a hypothesis with a clear prediction — **a lower learning rate should
+fix it, or at least move the onset much later**. It has now been tested, and the
+prediction held (see §3.1).
 
 **It is also possible that the instability is in the optimizer/LR rather than
 in the architecture.** The df_lite P4 run trained a standard 126M GPT at
@@ -178,6 +183,88 @@ in the architecture.** The df_lite P4 run trained a standard 126M GPT at
 stable. So this is not "linear attention cannot be trained"; it is "this
 configuration cannot be trained", and the two candidate causes have not yet
 been separated.
+
+---
+
+## 3.1 The probe: 36 minutes, and it settled the question
+
+`karthikeyanv2k/dk-lrprobe` — the **same architecture**, the **same six
+corpus datasets**, the **same mix**, the **same seed (13)**, the **same
+2-GPU DataParallel setup**, the **same 32,768-token step size** — with one
+change: the peak learning rate.
+
+| | LR 3e-4 (the three failed arms) | **LR 3e-5 (the probe)** |
+|---|---|---|
+| steps | 5,444 | 800 |
+| loss at step 10 | 10.30 (random init, = ln 32768 = 10.398) | **10.3475** |
+| minimum | 6.12-6.26 @ step 130 | **5.8814 @ step 570** |
+| loss at the end | 25.8 / 50.9 / 31.6 nats | **6.1708 @ step 800** |
+| shape | descends 130 steps, then climbs monotonically for 5,300 | descends to a plateau, **oscillates in a band, never leaves it** |
+| G0l divergence guard | **FIRED** at step 270/280/290 | **did not fire** |
+| throughput | 12,200-12,300 tok/s | 12,300 tok/s steady |
+| VRAM | 1.70 GB | 1.70 GB |
+| wall clock | ~4 h each | **36 min** |
+| GPU quota spent | 12.1 h | **~0.6 h** |
+| checkpoint published | yes (garbage) | **no** (`UPLOAD_CKPT=False` — it was a probe) |
+
+The probe's loss trace, every 40th window:
+
+```
+step  10  loss 10.3475
+step 410  loss  5.9830
+step 570  loss  5.8814     <- the minimum
+step 800  loss  6.1708
+```
+
+### What this establishes
+
+1. **The architecture trains.** A gated-linear-attention state with an
+   unbounded write and a scale-invariant read *can* reach 5.88 nats on this
+   corpus. The divergence is **not** "this architecture cannot be trained."
+   That question — the one that was open and the one that decides whether
+   deltakeep is worth continuing — is now answered in the affirmative.
+2. **The instability is a learning-rate sensitivity.** The same weights, the
+   same data, the same seed, a 10× smaller step: the walk-away disappears.
+3. **The corpus is exonerated a second time**, by construction: the probe used
+   the identical six datasets and the identical mix and descended cleanly.
+4. **The failure was never a hardware or a data artefact.** Same 1.70 GB, same
+   throughput, same scheduler, same seed.
+
+### What this does NOT establish
+
+- **The exact threshold between 3e-5 and ~1.4e-4 is unknown.** The three
+  failed arms broke while the LR was *still warming up*, at ~1.4e-4. The probe
+  ran at a flat 3e-5. There is a wide unmeasured band between them.
+- **The mechanism is still unproven.** The hypothesis above (an unbounded
+  state direction read through a scale-invariant `RMSNorm`) predicted that a
+  lower LR would help. It did. But a lower LR helping is consistent with *any*
+  mechanism that has a finite basin of attraction in step size — it does not
+  confirm this one. **No state-norm trace was taken**, so the state magnitude
+  was never measured during training. That trace is the only thing that would
+  confirm or kill the mechanism.
+- **800 steps is not 5,444.** The probe proves stability for 800 steps
+  (26 M tokens). The re-run arms are 5,444 steps (178 M tokens, 6.8× longer).
+  A run that is stable for 800 steps is not thereby proven stable for 5,444.
+  **The re-runs are therefore the real test**, and G0l is armed to abort them
+  at ~5% of the run if the claim is wrong. The cost of being wrong is now
+  ~13 minutes, not 4 hours.
+
+### The decision
+
+**The default peak LR is now 3e-5** — the only learning rate that has been
+*measured* to train this architecture. This is in
+`scripts/build_train_kernels.py` (default `--lr 3e-5`, `--lr-min 3e-5`), and
+the help text now carries the measurement rather than a guess. The three arms
+were regenerated at the new default and re-pushed.
+
+> **A cheap probe can settle a four-GPU-hour question in 36 minutes.** The
+> 800-step probe cost ~0.6 h of quota and published no checkpoint, and it
+> simultaneously served as a **same-architecture negative control** for the
+> G0l divergence guard: a healthy run of the *exact same model* on the
+> *exact same data* must not trip the guard. It does not. The guard's
+> calibration now has a third real control — and it is the hardest one,
+> because it is the same architecture that the other side of the guard exists
+> to catch.
 
 ---
 
@@ -220,6 +307,7 @@ which is the whole reason the edge cases exist.
 | **positive** | the three real diverged deltakeep arms | MUST fire — all three do, at step 270/280/290 of 5,444, i.e. 5.0-5.3% of the run |
 | **negative** | df_lite's real healthy P4 craft run, 45,000 steps | MUST NOT fire — it does not, and its worst excursion above its own running minimum is **0.53 nats** against a 1.00 threshold |
 | **negative** | df_lite's healthy 44M base run, 45,000 steps | MUST NOT fire — it does not (worst excursion 0.53) |
+| **negative** | **the LR probe: the same deltakeep architecture at LR 3e-5, 800 steps** | MUST NOT fire — it does not. This is the hardest control: the *same model*, the *same corpus*, the *same seed* as the diverged arms, differing only in the learning rate |
 | synthetic | flat/noisy, single spike, two spikes, descending, bad-from-start, warmup, dip-and-recover | 8/8 as specified |
 
 `df_lite/scripts/test_detect_divergence.py` — **26/26 PASS**.
@@ -233,10 +321,11 @@ kernel** (by `ast.parse`, not a copy of it), so what is tested is what ships.
 
 | # | question | status |
 |---|---|---|
-| 1 | Is the divergence caused by the learning rate, the architecture, or both? | **probe running** (`dk-lrprobe`, LR 3e-5, 800 steps) |
-| 2 | Is the retention state's unbounded magnitude the mechanism? | **not proven.** Needs a state-norm trace during training; the existing `check_real.py` G5 bound is measured on *untrained* weights, which is exactly where the problem does not show |
-| 3 | Do the three arms need to be re-run? | **yes, once the configuration is known to train.** With G0l in place a failed attempt now costs ~13 minutes instead of 4 hours |
-| 4 | Is `model/retention.py` the right mechanism for this project? | **open, and it is the biggest question in deltakeep.** The project's thesis is a different maths (gradient step on the state, `deltakeep/core/`); the retention layer is an approximation of it, and it does not train |
+| 1 | Is the divergence caused by the learning rate, the architecture, or both? | **ANSWERED (2026-11-29): it is a learning-rate sensitivity of this architecture, not a corpus problem and not a fundamental architecture blocker.** At 3e-5 the same model on the same data trains stably to 5.88 nats; at 3e-4 it walks away from its own minimum at step 130. The default LR is now 3e-5. See §3.1. |
+| 2 | Is the retention state's unbounded magnitude the mechanism? | **not proven.** Needs a state-norm trace during training; the existing `check_real.py` G5 bound is measured on *untrained* weights, which is exactly where the problem does not show. The probe supports the hypothesis (a smaller step stays in the basin) but does not confirm it — "a smaller LR helped" is consistent with any mechanism with a finite basin. **This is now the top open question.** |
+| 3 | Where exactly is the LR threshold between 3e-5 and ~1.4e-4? | **not measured.** The probe ran at a flat 3e-5; the failed arms broke mid-warmup at ~1.4e-4. A binary search over that band is cheap (each probe ≈ 36 min) but is **not worth GPU quota now** — 3e-5 works, the arms are re-running at it, and quota is better spent on the arms. Revisit only if the 5,444-step re-runs still trip G0l. |
+| 4 | Do the three arms need to be re-run? | **yes — in flight.** Re-pushed at LR 3e-5, 2026-11-29. With G0l in place a failed attempt now costs ~13 minutes instead of 4 hours. |
+| 5 | Is `model/retention.py` the right mechanism for this project? | **open, and it is the biggest question in deltakeep.** The project's thesis is a different maths (gradient step on the state, `deltakeep/core/`); the retention layer is an approximation of it. It now demonstrably *trains*, but it trains with a 10× smaller step than a standard GPT needs, and it is only demonstrated for 800 steps. |
 
 ---
 
@@ -255,3 +344,16 @@ kernel** (by `ast.parse`, not a copy of it), so what is tested is what ships.
 4. **Check the thing that was expensive.** The cheap check (the CLI's
    `--version`) would have answered in 20 seconds. The expensive thing
    (four GPU-hours) was checked only at the end.
+5. **A cheap probe can settle an expensive question.** The LR probe cost 36
+   minutes and ~0.6 h of quota and turned a four-GPU-hour rerun into a
+   **measured** default instead of a guess. When an expensive run has a
+   single uncertain parameter, spend 5% of the budget varying *that
+   parameter* before spending 100% of it on the run. A probe should also be
+   designed to double as a **negative control** for the guard that the
+   expensive run relies on — the probe run here is the same architecture as
+   the diverged arms, which makes it the strictest possible healthy control.
+6. **A probe that does not publish its output is still worth its cost** — but
+   only if its result is *written down and committed*. The probe was the
+   single most informative GPU-hour in this project, and for a moment it
+   existed only in a Kaggle log that nobody had parsed. Log files are
+   evidence; the write-up is the product.

@@ -112,7 +112,7 @@ SEAT = False
 TOKENS = 178416000
 STEPS = 5444
 BATCH = 8
-LR = 0.0003
+LR = 3e-05
 LR_MIN = 3e-05
 # whether to publish the checkpoint as a Kaggle dataset at the end.
 # A PROBE arm sets this False: a probe exists to answer a question, and
