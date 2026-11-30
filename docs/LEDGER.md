@@ -228,7 +228,7 @@ every measurement defect in place: `docs/PRETRAIN_DIVERGENCE.md`.**
 |---|---|---|
 | The trajectory's loss **rises** while every individual step still lowers it | held-out fineweb-EVAL 7.5253 → 7.8721 → 8.2287 across checkpoints 1000/1250/1500 | `runs/dk_census.json`, `runs/dk_drift2.json` |
 | The optimiser's own update points **along** the drift; the current gradient is **orthogonal** to it | cos(update, chord) **+0.55 → +0.78**; cos(grad, chord) **+0.0025 → +0.0029** | `runs/dk_drift2.json` (E7) |
-| The fresh gradient points **downhill**, the momentum points **uphill**, and the observed drift is their near-cancellation | E8a −0.039/−0.053/−0.063; E8b **+0.014/+0.022/+0.018**; E8c −0.049/−0.065/−0.069 (all on **fineweb-EVAL**) | `runs/dk_drift2.json` (E8) |
+| The fresh gradient points **downhill**, the momentum points **uphill**, and the observed drift is their near-cancellation | E8a −0.039/−0.053/−0.063; E8b **+0.014/+0.022/+0.018**; E8c −0.050/−0.067/−0.071 (all on **fineweb-EVAL**) | `runs/dk_drift2.json` (E8) |
 
 ### F2. What is ruled out — **REFUTED** (each by a measurement, not an argument)
 
