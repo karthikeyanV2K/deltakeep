@@ -183,6 +183,42 @@ def main() -> int:
             claim(doc, f"V6's E8a reference at {ck}",
                   signed(ref, 6), ref, 6)
 
+    # ---- the LEDGER's Part F5 must not drift from the artefact ----
+    # The ledger is "the single honest verdict file", and it now quotes the
+    # next-step numbers. A summary that drifts from the thing it
+    # summarises is worse than no summary, so its quotes are checked
+    # against the ARTEFACT - the same rule the geometry quotes follow.
+    ledger_path = ROOT / "docs" / "LEDGER.md"
+    if ledger_path.exists():
+        led = ledger_path.read_text(encoding="utf-8")
+        check("the LEDGER has a Part F5 for the next step",
+              "F5" in led and "CASE A" in led.upper())
+        for ck in CK:
+            row = (nxt.get("checkpoints") or {}).get(ck) or {}
+            for key, label in (("v2_exact_next_step", "the LEDGER's V2"),
+                               ("v4_momentum_zeroed", "the LEDGER's V4"),
+                               ("v5_census_batch", "the LEDGER's V5")):
+                aft = (row.get(key) or {}).get("after", {})
+                bef = row.get("before", {})
+                if "fineweb-EVAL" not in aft or "fineweb-EVAL" not in bef:
+                    continue
+                d = aft["fineweb-EVAL"] - bef["fineweb-EVAL"]
+                claim(led, f"{label} at {ck}", signed(d), d, 4)
+        # and the verdict itself
+        v2s = []
+        for ck in CK:
+            row = (nxt.get("checkpoints") or {}).get(ck) or {}
+            aft = (row.get("v2_exact_next_step") or {}).get("after", {})
+            bef = row.get("before", {})
+            if "fineweb-EVAL" in aft and "fineweb-EVAL" in bef:
+                v2s.append(aft["fineweb-EVAL"] - bef["fineweb-EVAL"])
+        if v2s and all(v < 0 for v in v2s):
+            check("the LEDGER says CASE A, and the artefact agrees",
+                  "CASE A" in led.upper() and "EXONERATED" in led.upper(),
+                  "every V2 delta is downhill")
+    else:
+        check("the LEDGER exists", False, "docs/LEDGER.md is missing")
+
     return report()
 
 

@@ -78,14 +78,18 @@ VERDICT: contained; needs one user-side action.
 ## STONE 8: the 94.9M pretrain DIVERGES, and we do not yet know why
 TRUTH: all three pretraining arms at LR 3e-4 diverged, and so did the full
        5,444-step re-run at LR 3e-5. The learning rate is **not** the fix.
-       The mechanism is **OPEN**.
-BREAK: (a) ISOLATE IT FIRST - nine candidate causes have been ruled out **by
-          measurement** (corpus, NaN/OOM/hardware, seed, optimiser step size,
-          a single destructive step, the retention state, the "flat direction"
-          hypothesis, the noise-dominated-gradient hypothesis, and the
-          "replayed batch" explanation). The live leads are the **MLP's
-          parameter drift**, the **retention write/decay gate imbalance**, and
-          the **momentum-versus-gradient direction gap**.
+       **The data is NOT the fix either** — that is now measured, not guessed
+       (see below). The mechanism is **still OPEN**, but one whole branch of
+       it is closed.
+BREAK: (a) ISOLATE IT FIRST - **ten** candidate causes have been ruled out
+          **by measurement** (corpus, NaN/OOM/hardware, seed, optimiser step
+          size, a single destructive step, the retention state, the "flat
+          direction" hypothesis, the noise-dominated-gradient hypothesis, the
+          "replayed batch" explanation, and — since 2026-11-30 — **the data
+          policy itself**). The live leads are the **MLP's parameter drift**
+          creating a curved valley and the **retention write/decay gate
+          imbalance**, coupled by the **momentum-versus-gradient direction
+          gap**.
        (b) THEN RE-RUN. Every diagnostic is **zero-GPU and read-only**, and
           the whole record is checked by **one command**:
           `python runs\verify_all.py`.
@@ -93,6 +97,40 @@ VERDICT: **open, and honestly so.** Do not launch another pretraining arm
         until the mechanism is known - the guard publishes no checkpoint on
         divergence, so a blind run costs GPU quota and buys nothing.
 >> **Full record: `docs/PRETRAIN_DIVERGENCE.md`.**
+>>
+>> ### WHAT IS NOW KNOWN (2026-11-30, the next-step probe — Case A)
+>>
+>> The paradox was that the trajectory's loss **rises** while a single step
+> **lowers** it. The trainer's data policy is seeded and deterministic, so
+> the trainer's **exact** next batch can be *replayed* rather than
+> approximated, the real step recomputed with the checkpoint's own
+> optimiser state, and the held-out loss measured before and after.
+> **0 GPU-hours.** The interpretation was **registered before the arms ran**
+> and is **computed by the renderer**, not typed.
+>
+> **The result: the trainer's own next step is downhill at every checkpoint,
+> exactly like the census's fixed batch (−0.0394 / −0.0477 / −0.0688).**
+> **The data policy is EXONERATED.** The rise cannot be explained by the
+> batches the trainer consumed; it comes from the **accumulation** over many
+> steps.
+>
+> And the strongest supporting evidence is the momentum-wiped arm: wiping
+> the stored momentum makes the step **more downhill** at **3 of 3**
+> checkpoints. That is the momentum-versus-gradient direction gap seen as a
+> *consequence* — the momentum carries the trajectory in a direction the
+> current gradient does not endorse, and that carry-over is what turns a
+> locally-good step into a globally-rising trajectory.
+>
+>> ### AND THE FAILURE THAT TAUGHT THE MOST
+>>
+> The probe's **first** full run FAILED its own cross-artefact gate at all
+> three checkpoints, because `Optimizer.load_state_dict` keeps the saved
+> state **tensors by reference** and `opt.step()` mutates them **in place**
+> — so every arm that loaded the same checkpoint's optimiser state advanced
+> a **shared** momentum. Every check inside each probe agreed with itself;
+> only the check against an **independent** measurement could see that both
+> were wrong in the same way.
+>
 >> **The method lesson is the transferable part:** getting to a control cell
 >> that could be believed took **six defects** — a tied parameter that voided
 >> a whole group, a double-counted tensor that put the control itself in the
@@ -102,7 +140,8 @@ VERDICT: **open, and honestly so.** Do not launch another pretraining arm
 >> one was found by a **check**, none raised an exception, and the last was
 >> found by the record's own verifier. **"The corrected probe" is not a state
 >> a project reaches once, and a gate that has never been seen to fail is a
->> gate nobody has tested.**
+>> gate nobody has tested.** Then two **more** defects (8 and 9) were found
+>> by the *cross-artefact* gate — in **both** probes at once.
 
 ## STONE 9: this laptop has 41.16 GB of commit, not 26 — and one batch eats half of it
 TRUTH: the machine's real constraints are **measured**, not guessed. The
@@ -144,7 +183,10 @@ PROVEN:     O(1) parity exact (state diff 0); chain hardened (loud failures);
             byte-identical); the "flat direction" hypothesis for the pretrain
             divergence is **falsified by its own control cell**; this laptop's
             real limits are **measured** and a probe's memory footprint is now
-            part of its cost.
+            part of its cost; the **data policy is EXONERATED** as the cause
+            of the pretrain divergence (Case A: the trainer's own exact next
+            step is downhill at every checkpoint, replayed from the published
+            shards, 0 GPU-hours).
 OPEN:       **why the 94.9M pretrain diverges (STONE 8).** Everything else
             that is missing is missing for a *known* reason.
 

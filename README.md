@@ -131,6 +131,18 @@ text → ByteLevel BPE 32k (u16) → embed 768 (tied head)
   C runtime rather than a clean exception. `python runs\_bench_nextstep_cost.py`
   measures the cost and **refuses to run** without 8 GB of headroom.
 
+  **THE RESULT: CASE A — the data policy is EXONERATED.** The trainer's
+  **exact** next step, replayed from the published shards with the
+  checkpoint's own optimiser state, is **downhill at every checkpoint**
+  (−0.0394 / −0.0477 / −0.0688) — exactly like the census's fixed batch.
+  So the batches the trainer consumed are not the problem; the rise comes
+  from the **accumulation**. The strongest supporting evidence is the
+  momentum-wiped arm: wiping the stored momentum makes the step **more
+  downhill** at **3 of 3** checkpoints, which is the
+  momentum-versus-gradient direction gap seen as a *consequence*.
+  **0 GPU-hours.** The verdict is computed by the renderer from the
+  artefact, against rules registered before the arms ran.
+
   **The first full run of this probe FAILED its own V6 gate** — and that
   failure is the most instructive result in the project. The cause was
   **Defect 8**: PyTorch's `Optimizer.load_state_dict` keeps the saved state

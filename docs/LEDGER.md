@@ -209,7 +209,15 @@ Phase 1.5           the 94.9M pretrain DIVERGED at LR 3e-4 and at LR 3e-5.
                      launched until it is known.
 Diagnostics         all zero-GPU, read-only, and now checked by ONE command:
                      python runs\verify_all.py
+Machine             MEASURED, not guessed: commit limit 41.16 GB, RAM
+                     15.71 GB. One heavy probe at a time - two ran at once on
+                     2026-11-30 and both died. Full detail:
+                     docs/MACHINE_LIMITS.md
 Next                isolate the mechanism (Part F), THEN re-run Phase 1.5
+                     (the data policy is now EXONERATED - see F5; the next
+                     question is whether the retention write/decay gate
+                     imbalance or the MLP's parameter drift is the carrier,
+                     and whether the momentum gap is the coupling)
 ```
 
 *Numbers, not vibes. One ledger.*
@@ -323,6 +331,54 @@ The failed artefact is **preserved as evidence**, not deleted:
 > see that both were wrong in the same way — and a control that fires is
 > worth more than a run that passes.
 
-**Result: pending the corrected re-run.** The verdict, when it lands, is
-rendered from `runs/dk_nextstep.json` into `docs/PRETRAIN_DIVERGENCE.md`
-§3.6 — not typed.
+**Result: CASE A — the data policy is EXONERATED.**
+
+The corrected run (artefact `runs/dk_nextstep.json`, produced by the probe
+whose sha256 the artefact records) passed every gate:
+
+| gate | what it required | result |
+|---|---|---|
+| **V1a** | two independent reconstructions of the trainer's per-source windows agree **exactly** | **PASS** — all six start offsets |
+| **V1b** | the replay reproduces the checkpoint's **own embedded loss** | **PASS** — gap −0.0294, z = −0.20 |
+| **V3** | the `lr = 0` control moves **exactly** nothing | **PASS** — +0.00000000 at every checkpoint, on both objectives |
+| **V6** | the census arm **reproduces the other probe's E8a** | **PASS** — \|diff\| **0.000000** at all three checkpoints |
+
+And the arms:
+
+| checkpoint | V2 the trainer's own step | V4 momentum wiped | V5 the census's batch |
+|---|---|---|---|
+| step 1000 | −0.0394 | −0.0514 | −0.0388 |
+| step 1250 | −0.0477 | −0.0621 | −0.0527 |
+| step 1500 | −0.0688 | −0.0790 | −0.0632 |
+
+*(the change in the held-out fineweb loss caused by one optimiser step;
+negative means the step LOWERS the loss.)*
+
+**The trainer's own next step is downhill at every checkpoint, exactly like
+the census's fixed batch.** So the batches the trainer actually consumed
+behave like any other fresh batch: **the data policy is exonerated**, and
+the rise cannot be explained by the data. It must come from the
+**accumulation** over many steps — the momentum and the curvature that §3.5
+measured directly.
+
+**The strongest supporting evidence is V4:** wiping the stored momentum
+makes the step **more downhill** at **3 of 3** checkpoints (−0.0514 vs
+−0.0394, −0.0621 vs −0.0477, −0.0790 vs −0.0688). That is the
+momentum-versus-gradient direction gap of §3.5, seen as a *consequence*:
+the momentum is carrying the trajectory in a direction the current gradient
+does not endorse, and it is precisely that carry-over that makes the
+trajectory's loss rise while every individual step still lowers it.
+
+### What this does NOT say
+
+It does **not** say the rise is "a sum of downhill steps" — a local
+improvement on a **curved** path does not sum. It does **not** name the
+mechanism: the probe distinguishes between the four *outcomes*, and it
+selected A. The remaining candidates are the **MLP's parameter drift**
+creating a curved valley and the **retention write/decay gate imbalance**
+(§3.4) — with the momentum gap now established as the *coupling* that
+turns a locally-good step into a globally-rising trajectory.
+
+**Verdict, computed from the artefact by `runs/_render_drift2_table.py`
+against rules registered before the arms ran — not a judgement typed into
+the text.**

@@ -821,9 +821,38 @@ The optimiser's own update points **along** the drift; the current gradient is e
 |---|---|---|---|---|
 | **E8a** | the census's step, reproduced **exactly** (fresh gradient + stored momentum) | −0.0388 | −0.0527 | −0.0632 |
 | **E8b** | the **momentum-only** step | +0.0142 | +0.0217 | +0.0180 |
-| **E8c** | a **fresh-gradient-only** step (momentum wiped) | −0.0486 | −0.0646 | −0.0689 |
+| **E8c** | a **fresh-gradient-only** step (momentum wiped) | −0.0499 | −0.0668 | −0.0712 |
 
 E8a reproduces the earlier census to four decimals, so the two measurements were never in conflict: **the fresh gradient points downhill, the momentum points uphill, and the observed drift is their near-cancellation.** The arms do not sum (the momentum and the gradient interact through the `v` channel, and E8c is a *different step length*).
+
+**The trainer's exact next step** (`runs/_diag_dk_nextstep.py`).
+
+**V1a — the data order, checked structurally:** two independent reconstructions of the trainer's windows **AGREE** on all 6 per-source start offsets (`runs/dk_window.json`). This costs no compute and it is the check that the whole probe rests on: if the replay were not the trainer's data, nothing below could be believed.
+
+Replay validation: the reconstruction reproduces the checkpoint's own embedded loss to **−0.0294 nats** (**PASS**), from 25 of the trainer's 100 micro-batches. The sample's standard error is **0.1471**, so the gap is **-0.20 standard errors**. If it had failed, nothing else in that probe could be believed.
+
+| checkpoint | arm | fineweb-EVAL | drills-EVAL |
+|---|---|---|---|
+| step 1000 | the trainer's **exact** next step | −0.0394 | −0.0052 |
+| step 1000 | the `lr = 0` control | +0.0000 | +0.0000 |
+| step 1000 | momentum wiped | −0.0514 | −0.0057 |
+| step 1000 | the census's fixed batch | −0.0388 | −0.0023 |
+| step 1250 | the trainer's **exact** next step | −0.0477 | −0.0069 |
+| step 1250 | the `lr = 0` control | +0.0000 | +0.0000 |
+| step 1250 | momentum wiped | −0.0621 | −0.0065 |
+| step 1250 | the census's fixed batch | −0.0527 | −0.0027 |
+| step 1500 | the trainer's **exact** next step | −0.0688 | −0.0364 |
+| step 1500 | the `lr = 0` control | +0.0000 | +0.0000 |
+| step 1500 | momentum wiped | −0.0790 | −0.0171 |
+| step 1500 | the census's fixed batch | −0.0632 | −0.0421 |
+
+**V6 — the cross-artefact gate.** The comparison arm must REPRODUCE the other probe's census arm; if it did not, this probe's optimiser-state handling would be wrong and nothing it says could be believed — including the arm above.
+
+| checkpoint | V5's delta | the other probe's E8a | |difference | verdict |
+|---|---|---|---|---|
+| step 1000 | −0.038770 | −0.038770 | 0.000000 | **PASS** |
+| step 1250 | −0.052722 | −0.052722 | 0.000000 | **PASS** |
+| step 1500 | −0.063224 | −0.063224 | 0.000000 | **PASS** |
 
 *(the corrected probe's full output is `runs/dk_drift2.json`; the defect-free parameter-space gate is `runs/_diag_dk_paramspace_check.py`)*
 <!-- MEASUREMENT-TABLE:END -->
@@ -872,7 +901,7 @@ momentum alone**. Three arms, all in the corrected probe:
 |---|---|---|---|---|
 | **E8a** | the census's step, reproduced **exactly** (fresh gradient + stored momentum, real `opt.step()`) | **−0.0388** | **−0.0527** | **−0.0632** |
 | **E8b** | the **momentum-only** step (the stored `exp_avg`/`exp_avg_sq`, reconstructed) | **+0.0142** | **+0.0217** | **+0.0180** |
-| **E8c** | a **fresh-gradient-only** step (the stored momentum wiped, the same fresh gradient applied) | **−0.0486** | **−0.0646** | **−0.0689** |
+| **E8c** | a **fresh-gradient-only** step (the stored momentum wiped, the same fresh gradient applied) | **−0.0499** | **−0.0668** | **−0.0712** |
 <!-- E8-TABLE:END -->
 
 E8a reproduces the census to four decimals, so the two measurements were
@@ -1046,7 +1075,23 @@ artefact rather than typed into the text.
 ### The result
 
 <!-- NEXTSTEP-VERDICT:BEGIN -->
-*The next-step probe has not produced its artefact yet; this region is filled in from `runs/dk_nextstep.json` when it lands.*
+**Case A - the trainer's own next step LOWERS the held-out loss, exactly as the census's batch does.**
+
+| checkpoint | V2 the trainer's own step | V4 momentum wiped | V5 the census's batch | V6 cross-artefact gate |
+|---|---|---|---|---|
+| step 1000 | −0.0394 | −0.0514 | −0.0388 | **PASS** |
+| step 1250 | −0.0477 | −0.0621 | −0.0527 | **PASS** |
+| step 1500 | −0.0688 | −0.0790 | −0.0632 | **PASS** |
+
+*the deltas are the change in the held-out fineweb loss caused by one optimiser step; negative means the step LOWERS the loss. The neutral threshold is 0.01 nats.*
+
+The data policy is **EXONERATED**: the batches the trainer actually consumed behave like the census's fixed batch. The rising trajectory therefore cannot be explained by the data; it must come from the **accumulation** over many steps - the momentum and the curvature, which is what §3.5 measured directly.
+
+**Supporting evidence.** The trainer's own step is *less* downhill than the census's batch at 1 of 3 checkpoints, so the batches themselves are not the problem - the *carry-over* from the previous steps is.
+
+Wiping the stored momentum makes the step **more downhill** than the trainer's real step at 3 of 3 checkpoints. That is the momentum-vs-gradient direction gap of §3.5, seen here as the reason a single step still helps less than the gradient alone would.
+
+*The classification is `A`, computed from the artefact by `runs/_render_drift2_table.py` against rules registered before the arms ran; it is not a judgement typed into the text.*
 <!-- NEXTSTEP-VERDICT:END -->
 
 ### What each case means for the paradox

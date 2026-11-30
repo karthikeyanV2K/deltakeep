@@ -11,7 +11,7 @@
     "drills": 190
   },
   "probe": "_diag_dk_nextstep.py",
-  "probe_sha256": "b9cfc7ce25d0e43abd9e250cc8d88c283067e873503e427cd2476dce0358c940",
+  "probe_sha256": "e01f2fd8f77d9d8c4b409754ad75b1a7eea4c437c67932a69825e2421a86c677",
   "amendments": [
     "A1 one gradient, three arms",
     "A2 one sequence at a time",
@@ -40,25 +40,25 @@
       },
       "v4_momentum_zeroed": {
         "after": {
-          "fineweb-EVAL": 7.476628303527832,
-          "drills-EVAL": 1.382832407951355
+          "fineweb-EVAL": 7.473959445953369,
+          "drills-EVAL": 1.3826301097869873
         }
       },
       "v5_census_batch": {
         "after": {
-          "fineweb-EVAL": 7.4460768699646,
-          "drills-EVAL": 1.3818349838256836
+          "fineweb-EVAL": 7.486551284790039,
+          "drills-EVAL": 1.3860758543014526
         },
-        "grad_norm_preclip": 4.518685817718506,
+        "grad_norm_preclip": 5.36253023147583,
         "batch": "fineweb@3000000"
       },
       "v6_cross_artefact_gate": {
         "checked": true,
         "e8a_delta": -0.03876972198486328,
-        "v5_delta": -0.07924413681030273,
-        "abs_diff": 0.04047441482543945,
+        "v5_delta": -0.03876972198486328,
+        "abs_diff": 0.0,
         "tolerance": 0.01,
-        "passed": false,
+        "passed": true,
         "objective": "fineweb-EVAL"
       }
     },
@@ -83,25 +83,25 @@
       },
       "v4_momentum_zeroed": {
         "after": {
-          "fineweb-EVAL": 7.813122749328613,
-          "drills-EVAL": 1.353772759437561
+          "fineweb-EVAL": 7.810021877288818,
+          "drills-EVAL": 1.3535428047180176
         }
       },
       "v5_census_batch": {
         "after": {
-          "fineweb-EVAL": 7.7708306312561035,
-          "drills-EVAL": 1.3529212474822998
+          "fineweb-EVAL": 7.819400787353516,
+          "drills-EVAL": 1.3573323488235474
         },
-        "grad_norm_preclip": 5.746834754943848,
+        "grad_norm_preclip": 7.0747294425964355,
         "batch": "fineweb@3000000"
       },
       "v6_cross_artefact_gate": {
         "checked": true,
         "e8a_delta": -0.05272245407104492,
-        "v5_delta": -0.10129261016845703,
-        "abs_diff": 0.04857015609741211,
+        "v5_delta": -0.05272245407104492,
+        "abs_diff": 0.0,
         "tolerance": 0.01,
-        "passed": false,
+        "passed": true,
         "objective": "fineweb-EVAL"
       }
     },
@@ -126,25 +126,25 @@
       },
       "v4_momentum_zeroed": {
         "after": {
-          "fineweb-EVAL": 8.154590606689453,
-          "drills-EVAL": 1.7056005001068115
+          "fineweb-EVAL": 8.149786949157715,
+          "drills-EVAL": 1.7050739526748657
         }
       },
       "v5_census_batch": {
         "after": {
-          "fineweb-EVAL": 8.11298656463623,
-          "drills-EVAL": 1.6975157260894775
+          "fineweb-EVAL": 8.165514945983887,
+          "drills-EVAL": 1.680091142654419
         },
-        "grad_norm_preclip": 6.365896701812744,
+        "grad_norm_preclip": 8.783527374267578,
         "batch": "fineweb@3000000"
       },
       "v6_cross_artefact_gate": {
         "checked": true,
         "e8a_delta": -0.06322383880615234,
-        "v5_delta": -0.1157522201538086,
-        "abs_diff": 0.05252838134765625,
+        "v5_delta": -0.06322383880615234,
+        "abs_diff": 0.0,
         "tolerance": 0.01,
-        "passed": false,
+        "passed": true,
         "objective": "fineweb-EVAL"
       }
     }
@@ -185,19 +185,19 @@
     "note": "the trainer computed these with bf16 autocast; this probe uses fp32, so a small difference is expected"
   },
   "peak_memory": {
-    "rss_mb": 3327.5,
-    "vms_mb": 4552.1,
-    "peak_wset_mb": 4146.5,
-    "peak_pagefile_mb": 5627.8,
+    "rss_mb": 3003.4,
+    "vms_mb": 4358.7,
+    "peak_wset_mb": 4232.9,
+    "peak_pagefile_mb": 5594.9,
     "peak_paged_pool_mb": 11.4
   },
   "commit": {
     "commit_limit_gb": 41.16,
-    "commit_free_gb": 15.56,
-    "commit_used_gb": 25.6,
+    "commit_free_gb": 15.6,
+    "commit_used_gb": 25.56,
     "physical_total_gb": 15.71,
-    "physical_available_gb": 2.17,
-    "memory_load_pct": 86
+    "physical_available_gb": 2.58,
+    "memory_load_pct": 83
   },
-  "elapsed_s": 4143.5
+  "elapsed_s": 4005.0
 }

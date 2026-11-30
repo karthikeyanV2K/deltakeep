@@ -9,5 +9,7 @@
   "grad_norm_preclip": 5.36253023147583,
   "saved_state_fingerprint_before": 214.4550018310547,
   "saved_state_fingerprint_after": 214.4550018310547,
-  "saved_state_untouched": true
+  "saved_state_untouched": true,
+  "probe": "_diag_dk_v5_repro_check.py",
+  "probe_sha256": "8a9303f70c9dbcc7feb7581b03ffb98cf6d25ccb3165c4e0ed4c3118bbe2496f"
 }
