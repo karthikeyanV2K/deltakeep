@@ -953,6 +953,100 @@ them is isolated**:
 
 ---
 
+## 3.6 The trainer's exact next step — the paradox, by reconstruction (2026-11-30)
+
+### The paradox
+
+Three measurements that do not obviously fit together:
+
+- the trajectory's loss **rises** — the checkpoints' own embedded training
+  loss and the held-out loss, both rendered in §3.5's tables;
+- one real AdamW step from each checkpoint, using the census's **fixed**
+  batch, **lowers** the held-out loss (E8a, in §3.5's table);
+- the optimiser's own momentum update, at the same scale, **raises** it
+  (E8b, in the same table).
+
+If every step really lowered the held-out loss by the amount E8a reports,
+the trajectory could not rise. So either the census's one-step test does
+not describe the trajectory, or the trajectory's real steps are not the
+steps the census measured.
+
+### Why this is not a GPU question
+
+The trainer's data policy is a per-source **random start offset** with a
+**contiguous walk** (`BudgetedCorpus`), seeded. So the trainer's **exact**
+next batch is *reconstructible* — not approximable. The probe:
+
+- **replays** the trainer's own data order from the published shards;
+- **captures** the four micro-batches of the real next optimiser step;
+- **recomputes** that step with the checkpoint's own optimiser state, its
+  own lr schedule and its own clipping;
+- and **measures** the held-out loss before and after.
+
+**0 GPU-hours.** The cost is CPU, and it was measured before it was spent
+(`docs/MACHINE_LIMITS.md`).
+
+### The checks, and what each one protects against
+
+| check | what it is | what it protects against |
+|---|---|---|
+| **V1a** | two **independent** reconstructions of the trainer's per-source windows must agree **exactly** | the probe replaying something other than the trainer's data |
+| **V1b** | the reconstruction must reproduce the checkpoint's **own embedded loss** | the replay being right about the *order* and wrong about the *content* |
+| **V2** | the trainer's **exact** next step | — the arm under test |
+| **V3** | the same gradient with `lr = 0` | a "control" that moves something when it must move nothing |
+| **V4** | the same gradient with the stored momentum **wiped** | the momentum's contribution, separated from the gradient's |
+| **V5** | the **census's** fixed batch, otherwise identical | the comparison that makes V2 interpretable |
+| **V6** | V5 must **reproduce E8a** from `runs/dk_drift2.json` to within the tolerance the artefact records (0.01 nats) | this probe's optimiser-state handling being wrong — in which case **nothing it says may be believed, including V2** |
+
+**V2 and V5 differ in exactly ONE thing: which batch the trainer actually
+saw.** Both use the same checkpoint, the same optimiser state, the same
+schedule, the same clipping and the same evaluation. That is what makes the
+pair a *test* rather than a comparison.
+
+### Three amendments, and one defect found by reading
+
+- **A1** — V2, V3 and V4 each recomputed the trainer's gradient from
+  scratch, when the three arms differ only in what they do with the *same*
+  gradient. The gradient is now computed **once** and reused.
+- **A2** — the forward now runs **one sequence at a time**. Measured: the
+  peak commit charge falls by 5.3× and the wall clock falls by about 2%
+  (`docs/MACHINE_LIMITS.md`). The mathematics is unchanged — a mean over
+  equal-length sequences is the mean of the per-sequence means.
+- **A3** — V1's hundred micro-batches cost more CPU than the entire rest
+  of the probe, for one number. It is now computed from an evenly-spaced
+  **sample** of 25 of them, and the artefact records the sample's
+  **standard error**, so the comparison is a z-score rather than a loose
+  tolerance. The claim is narrowed to match: *the replay reproduces the
+  trainer's loss scale*, not *the trainer's exact 100-micro-batch mean*.
+- **Defect 7 (found by reading, before any arm ran)** — `EVAL_BATCH` was
+  1,000,000 while its own comment said 3M, and drift2's E8a — the arm V5
+  exists to reproduce — uses 3,000,000. V5 would have used a *different*
+  batch from the one it is supposed to reproduce, and the sentence "V2 and
+  V5 differ in exactly one thing" would have been **false**. The constant
+  now matches the comment, and V6 would have caught it anyway.
+
+### The interpretation rules, REGISTERED BEFORE THE ARMS RAN
+
+Written down before the arms produced a number, so that the conclusion
+cannot be edited into the result afterwards. They are also **code**
+(`runs/_render_drift2_table.py`), so the verdict is computed from the
+artefact rather than typed into the text.
+
+| if | then | what it means |
+|---|---|---|
+| **Case A** | V2 is **downhill** at every checkpoint, like V5 | the **data policy is exonerated**: the batches the trainer actually consumed behave like the census's fixed batch, so the rise must come from the **accumulation** over many steps — the momentum and the curvature of §3.5 |
+| **Case B** | V2 is **uphill** at every checkpoint while V5 is downhill | the trainer's **own data batches are harmful** and the data policy is implicated: same optimiser state, same step, different batch, opposite sign |
+| **Case C** | V2 moves the held-out loss by less than 0.01 nats at every checkpoint | the step is **neutral**: whatever raises the loss is not the step's immediate effect on this batch |
+| **Case D** | anything else — the signs disagree between checkpoints or between arms | **MIXED. No mechanism is claimed.** Reporting a mechanism here would be reading a story into an inconsistency |
+
+### The result
+
+<!-- NEXTSTEP-VERDICT:BEGIN -->
+*The next-step probe has not produced its artefact yet; this region is filled in from `runs/dk_nextstep.json` when it lands.*
+<!-- NEXTSTEP-VERDICT:END -->
+
+---
+
 ## 4. The fix: a gate that can fail
 
 The real cost was not the twelve GPU-hours. It was that **nothing complained**.

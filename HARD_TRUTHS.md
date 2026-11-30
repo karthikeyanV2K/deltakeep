@@ -1,6 +1,6 @@
 # HARD TRUTHS - AND HOW WE BREAK EVERY STONE
 (the no-coma plan: every wall gets a workaround; every "no" gets an alternative)
-2026-11-01 · **updated 2026-11-30** (STONE 5 broken; STONE 8 added)
+2026-11-01 · **updated 2026-11-30** (STONE 5 broken; STONE 8 added; STONE 9 added — the machine's real limits are now measured)
 
 ## THE ONE REAL NO (said once, honestly, then never again as an excuse)
 Training GPT-6 itself from scratch: impossible for anyone outside the labs that
@@ -104,6 +104,36 @@ VERDICT: **open, and honestly so.** Do not launch another pretraining arm
 >> a project reaches once, and a gate that has never been seen to fail is a
 >> gate nobody has tested.**
 
+## STONE 9: this laptop has 41.16 GB of commit, not 26 — and one batch eats half of it
+TRUTH: the machine's real constraints are **measured**, not guessed. The
+       **commit limit is 41.16 GB**; physical RAM is **15.71 GB**; a
+       2-thread fp32 forward+backward runs at **23–29 GFLOP/s**. And one
+       **8-sequence** forward+backward costs **18.0 GB of COMMIT CHARGE**
+       while its working set is 7.8 GB — so the commit charge is what runs
+       out, and the failure mode is an **access violation inside the C
+       runtime** (`0xc0000005` in `VCRUNTIME140.dll`), not a clean
+       `MemoryError`. Two probes died that way on 2026-11-30, **13 seconds
+       apart, at the identical fault offset**, because they ran at the same
+       time.
+BREAK: (a) **one heavy probe at a time**; (b) **measure the cost before
+           scheduling it** — `python runs\_bench_nextstep_cost.py` answers
+           "how much CPU, how much commit" in about five minutes, against
+           the *real* model and the *real* batch shape, and it **refuses to
+           run** without 8 GB of headroom; (c) **chunk the forward to one
+           sequence at a time** — measured: the peak commit charge falls
+           **5.3×** (18.0 GB → 3.4 GB) and it is about **2% FASTER**,
+           because the smaller GEMMs are marginally more efficient; (d) run
+           probes with `python -u`, because Python block-buffers stdout when
+           redirected and a crashed probe otherwise leaves a **0-byte log**
+           that reads as "no output"; (e) write the artefact **after every
+           checkpoint**, and **merge** rather than overwrite, so an
+           interrupted run cannot erase an hour of work.
+VERDICT: **broken, and now measured.** The cause was in the **Windows
+         event log**, not in anything the probes wrote — and it was
+         measurable 31 seconds of CPU before it happened.
+>> **Full record: `docs/MACHINE_LIMITS.md`** (rendered from two artefacts,
+>> checked by `python runs\_verify_machine_limits.py`).
+
 ## HONEST SCOREBOARD
 IMPOSSIBLE: GPT-6 from scratch; GPT-6-size weights on 6GB VRAM; frontier data free.
 POSSIBLE:   frontier-CLASS behavior per byte, local = inherited/distilled weights
@@ -112,14 +142,22 @@ PROVEN:     O(1) parity exact (state diff 0); chain hardened (loud failures);
             evals honest (negatives printed); corpus v3 published and
             independently verified (806,930,854 tokens, 12/12 shards
             byte-identical); the "flat direction" hypothesis for the pretrain
-            divergence is **falsified by its own control cell**.
+            divergence is **falsified by its own control cell**; this laptop's
+            real limits are **measured** and a probe's memory footprint is now
+            part of its cost.
 OPEN:       **why the 94.9M pretrain diverges (STONE 8).** Everything else
             that is missing is missing for a *known* reason.
 
 ## ORDER OF ATTACK (cheapest life first)
 0. FIRST:     isolate the pretrain divergence (STONE 8) - zero GPU, and no
                further pretraining arm may be launched until it is known.
+               The current probe is `runs/_diag_dk_nextstep.py`: it
+               reconstructs the trainer's **exact** next optimiser step and
+               measures the held-out loss before and after. Its
+               interpretation was **registered before the arms ran**
+               (`docs/PRETRAIN_DIVERGENCE.md` §3.6, cases A–D).
                `python runs\verify_all.py` checks the whole record.
+               **One heavy probe at a time** (STONE 9).
 1. TODAY:      Ollama/Qwen3-4B on the 3050 (feel the life) + Phase 0 chain rebuild
                (resume training at 11,500 with all fixes)
 2. WEEK 1-2:   finish 305m to 36,610; corpus v2 on Kaggle CPU in parallel

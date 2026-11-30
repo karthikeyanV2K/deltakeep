@@ -275,12 +275,36 @@ def render_measurement(d: dict, nxt: dict | None) -> str:
         L.append("**The trainer's exact next step** "
                  "(`runs/_diag_dk_nextstep.py`).")
         L.append("")
-        v1 = nxt.get("v1_replay_validation", {})
+        # V1a: the structural order check (two independent reconstructions).
+        v1a = nxt.get("v1a_order_structural") or {}
+        if v1a.get("checked"):
+            L.append(f"**V1a — the data order, checked structurally:** two "
+                     f"independent reconstructions of the trainer's windows "
+                     f"**{'AGREE' if v1a.get('agree') else 'DISAGREE'}** on "
+                     f"all {len(v1a.get('our_starts') or {})} per-source start "
+                     f"offsets (`{v1a.get('source')}`). This costs no compute "
+                     f"and it is the check that the whole probe rests on: if "
+                     f"the replay were not the trainer's data, nothing below "
+                     f"could be believed.")
+            L.append("")
+        # V1b: the numeric replay validation. The key was renamed when V1a
+        # was added; the old name is still accepted.
+        v1 = (nxt.get("v1b_replay_validation")
+              or nxt.get("v1_replay_validation") or {})
         if v1:
+            se = v1.get("std_error")
+            extra = ""
+            if se:
+                extra = (f" The sample's standard error is "
+                         f"**{se:.4f}**, so the gap is "
+                         f"**{(v1.get('gap', 0.0) / se if se else 0.0):+.2f} "
+                         f"standard errors**.")
             L.append(f"Replay validation: the reconstruction reproduces the "
                      f"checkpoint's own embedded loss to "
                      f"**{signed(v1.get('gap', 0.0))} nats** "
-                     f"({'**PASS**' if v1.get('passed') else '**FAIL**'}). "
+                     f"({'**PASS**' if v1.get('passed') else '**FAIL**'}), "
+                     f"from {v1.get('n_micro_batches')} of the trainer's "
+                     f"{v1.get('sample_of')} micro-batches.{extra} "
                      f"If it had failed, nothing else in that probe could be "
                      f"believed.")
             L.append("")
@@ -306,10 +330,169 @@ def render_measurement(d: dict, nxt: dict | None) -> str:
                         cells.append("n/a")
                 L.append(f"| {SHORT[ck]} | {label} | {cells[0]} | {cells[1]} |")
         L.append("")
+        # V6: the cross-artefact gate - V5 must reproduce E8a.
+        v6rows = []
+        for ck in CK:
+            row = nxt["checkpoints"].get(ck) or {}
+            v6 = row.get("v6_cross_artefact_gate") or {}
+            if v6.get("checked"):
+                v6rows.append((SHORT[ck], v6))
+        if v6rows:
+            L.append("**V6 — the cross-artefact gate.** The comparison arm "
+                     "must REPRODUCE the other probe's census arm; if it did "
+                     "not, this probe's optimiser-state handling would be "
+                     "wrong and nothing it says could be believed — including "
+                     "the arm above.")
+            L.append("")
+            L.append("| checkpoint | V5's delta | the other probe's E8a | "
+                     "|difference | verdict |")
+            L.append("|---|---|---|---|---|")
+            for short, v6 in v6rows:
+                L.append(f"| {short} | {signed(v6.get('v5_delta', 0.0), 6)} | "
+                         f"{signed(v6.get('e8a_delta', 0.0), 6)} | "
+                         f"{v6.get('abs_diff', 0.0):.6f} | "
+                         f"{'**PASS**' if v6.get('passed') else '**FAIL**'} |")
+            L.append("")
 
     L.append(f"*(the corrected probe's full output is "
              f"`runs/dk_drift2.json`; the defect-free parameter-space gate is "
              f"`runs/_diag_dk_paramspace_check.py`)*")
+    return "\n".join(L)
+
+
+# ======================================================================
+# THE NEXT-STEP VERDICT
+# ----------------------------------------------------------------------
+# The interpretation rules below were REGISTERED on 2026-11-30, BEFORE the
+# arms ran (the probe had produced only its V1a structural check at that
+# point, which contains no result). They are written here as CODE so that
+# the verdict is computed from the artefact and cannot be edited into a
+# conclusion after the fact.
+#
+#   Case A  the trainer's own next step LOWERS the held-out loss, exactly
+#           as the census's fixed batch does.
+#           => the data policy is EXONERATED, and the rising trajectory
+#              must come from the accumulation over many steps: the
+#              momentum and the curvature.
+#   Case B  the trainer's own next step RAISES the held-out loss while the
+#           census's fixed batch LOWERS it.
+#           => the trainer's OWN data batches are harmful and the data
+#              policy is implicated.
+#   Case C  the trainer's own next step moves the held-out loss by less
+#           than NEUTRAL_EPS nats at every checkpoint.
+#           => the step is neutral on the held-out loss; whatever is
+#              raising the loss is not the step's immediate effect.
+#   Case D  anything else - the signs disagree between checkpoints, or
+#           between the arms.
+#           => MIXED. No mechanism is claimed. Reporting a mechanism here
+#              would be reading a story into an inconsistency.
+# ======================================================================
+NEUTRAL_EPS = 0.01      # nats; the threshold for "the step is neutral"
+
+
+def _delta(nxt: dict, ck: str, arm: str, src: str = "fineweb-EVAL"):
+    row = (nxt.get("checkpoints") or {}).get(ck) or {}
+    aft = (row.get(arm) or {}).get("after", {})
+    bef = row.get("before", {})
+    if src in aft and src in bef:
+        return aft[src] - bef[src]
+    return None
+
+
+def render_nextstep_verdict(nxt: dict | None) -> str:
+    """The verdict, computed from the artefact by the REGISTERED rules."""
+    if not nxt or not nxt.get("checkpoints"):
+        return ("*The next-step probe has not produced its artefact yet; "
+                "this region is filled in from `runs/dk_nextstep.json` when "
+                "it lands.*")
+
+    cks = [ck for ck in CK if ck in (nxt.get("checkpoints") or {})]
+    v2 = {ck: _delta(nxt, ck, "v2_exact_next_step") for ck in cks}
+    v4 = {ck: _delta(nxt, ck, "v4_momentum_zeroed") for ck in cks}
+    v5 = {ck: _delta(nxt, ck, "v5_census_batch") for ck in cks}
+    good = [ck for ck in cks if v2[ck] is not None and v5[ck] is not None]
+    if not good:
+        return ("*The next-step artefact has no arm results yet; this "
+                "region is filled in from `runs/dk_nextstep.json` when they "
+                "land.*")
+
+    # ---- the REGISTERED classification ----
+    if all(abs(v2[ck]) <= NEUTRAL_EPS for ck in good):
+        case = "C"
+        head = ("**Case C - the trainer's own step is NEUTRAL on the held-out "
+                "loss.**")
+        says = ("The trainer's exact next step moves the held-out loss by "
+                "less than the neutral threshold at every checkpoint, so the "
+                "step's immediate effect is not what raises the loss. "
+                "Whatever is doing the damage is not the step's direct "
+                "effect on this batch.")
+    elif all(v2[ck] < 0 for ck in good) and all(v5[ck] < 0 for ck in good):
+        case = "A"
+        head = ("**Case A - the trainer's own next step LOWERS the held-out "
+                "loss, exactly as the census's batch does.**")
+        says = ("The data policy is **EXONERATED**: the batches the trainer "
+                "actually consumed behave like the census's fixed batch. "
+                "The rising trajectory therefore cannot be explained by "
+                "the data; it must come from the **accumulation** over "
+                "many steps - the momentum and the curvature, which is what "
+                "§3.5 measured directly.")
+    elif all(v2[ck] > 0 for ck in good) and all(v5[ck] < 0 for ck in good):
+        case = "B"
+        head = ("**Case B - the trainer's own batches HURT while the "
+                "census's fixed batch HELPS.**")
+        says = ("The trainer's own data batches are harmful and the data "
+                "policy is implicated: the same optimiser state, the same "
+                "step, a different batch, the opposite sign.")
+    else:
+        case = "D"
+        head = "**Case D - MIXED. No mechanism is claimed.**"
+        says = ("The arms do not agree in sign, either between checkpoints "
+                "or between the arms. Reporting a mechanism here would be "
+                "reading a story into an inconsistency.")
+
+    L = [head, ""]
+    L.append("| checkpoint | V2 the trainer's own step | V4 momentum wiped | "
+             "V5 the census's batch | V6 cross-artefact gate |")
+    L.append("|---|---|---|---|---|")
+    for ck in cks:
+        v6 = ((nxt.get("checkpoints") or {}).get(ck) or {}
+              ).get("v6_cross_artefact_gate") or {}
+        L.append(
+            f"| {SHORT[ck]} | {signed(v2[ck]) if v2[ck] is not None else 'n/a'} "
+            f"| {signed(v4[ck]) if v4[ck] is not None else 'n/a'} "
+            f"| {signed(v5[ck]) if v5[ck] is not None else 'n/a'} "
+            f"| {'**PASS**' if v6.get('passed') else ('**FAIL**' if v6.get('checked') else 'n/a')} |")
+    L.append("")
+    L.append(f"*the deltas are the change in the held-out fineweb loss caused "
+             f"by one optimiser step; negative means the step LOWERS the "
+             f"loss. The neutral threshold is {NEUTRAL_EPS} nats.*")
+    L.append("")
+    L.append(says)
+    L.append("")
+
+    # ---- the supporting evidence, also computed ----
+    if case == "A":
+        pairs = [(v2[ck], v5[ck]) for ck in good if v5[ck] is not None]
+        weaker = sum(1 for a, b in pairs if a > b)
+        L.append(f"**Supporting evidence.** The trainer's own step is "
+                 f"*less* downhill than the census's batch at "
+                 f"{weaker} of {len(pairs)} checkpoints, so the batches "
+                 f"themselves are not the problem - the *carry-over* from "
+                 f"the previous steps is.")
+        if all(v4[ck] is not None for ck in good):
+            better = sum(1 for ck in good if v4[ck] < v2[ck])
+            L.append("")
+            L.append(f"Wiping the stored momentum makes the step "
+                     f"**{'more' if better == len(good) else 'not more'} "
+                     f"downhill** than the trainer's real step at "
+                     f"{better} of {len(good)} checkpoints. That is the "
+                     f"momentum-vs-gradient direction gap of §3.5, seen "
+                     f"here as the reason a single step still helps less "
+                     f"than the gradient alone would.")
+    L.append("")
+    L.append(f"*The classification is `{case}`, computed from the artefact by "
+             f"`runs/_render_drift2_table.py` against rules registered before "
+             f"the arms ran; it is not a judgement typed into the text.*")
     return "\n".join(L)
 
 
@@ -673,6 +856,11 @@ def main(argv: list[str]) -> int:
         jw = json.loads(wpath.read_text(encoding="utf-8"))
     new = splice(new, "<!-- WINDOW:BEGIN -->", "<!-- WINDOW:END -->",
                  render_window(jw))
+    # the next-step VERDICT, computed by the rules registered before the
+    # arms ran (§3.6)
+    new = splice(new, "<!-- NEXTSTEP-VERDICT:BEGIN -->",
+                 "<!-- NEXTSTEP-VERDICT:END -->",
+                 render_nextstep_verdict(nxt))
 
     if args.check:
         if new == text:

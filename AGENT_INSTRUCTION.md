@@ -112,12 +112,34 @@ each dataset, then push the three training arms and finally the SFT arm.
 >      tables; never type a number into them.)
 >    - `python runs\_verify_drift2_claims.py` — an independent check that every
 >      number in the write-up is in the artefact.
+>    - `python runs\_verify_machine_limits.py` — 18 checks that
+>      `docs/MACHINE_LIMITS.md` matches the artefacts it describes.
+>    - `python runs\_verify_nextstep_claims.py` — an independent second reading
+>      of the next-step probe's numbers, and its V6 cross-artefact gate.
 >
 >    These are not decoration. The corrected probe had **two more defects of
 >    its own** after the first three were fixed, both found only when it was
 >    run **in full** rather than in its short mode, and the record's own
 >    verifier then found a sixth (an artefact field that was initialised and
 >    never filled).
+>
+>    **The next-step probe (`runs/_diag_dk_nextstep.py`) is the current
+>    experiment.** It reconstructs the trainer's **exact** next optimiser
+>    step and measures the held-out loss before and after. Its
+>    interpretation was **registered before the arms ran**
+>    (`docs/PRETRAIN_DIVERGENCE.md` §3.6, cases A–D) and is computed by the
+>    renderer, not typed. Three gates protect it: V1a (two independent
+>    reconstructions of the data windows must agree exactly), V1b (the replay
+>    must reproduce the checkpoint's own embedded loss) and **V6 (the
+>    comparison arm must reproduce the OTHER probe's census arm — if it
+>    cannot, nothing the probe says may be believed).**
+>
+>    **BEFORE you run any probe on this laptop, read
+>    `docs/MACHINE_LIMITS.md`.** Two probes died on 2026-11-30 because they
+>    ran at the same time: one 8-sequence forward+backward costs **18.0 GB of
+>    commit charge**, and the machine's commit limit is **41.16 GB**. The
+>    benchmark that measures this is `python runs\_bench_nextstep_cost.py`,
+>    and it **refuses to run** without 8 GB of headroom.
 >
 > **Read `docs/PRETRAIN_DIVERGENCE.md` first.** It carries the original claim,
 > the measurement that falsified it, and the correction, side by side.
@@ -139,7 +161,13 @@ each dataset, then push the three training arms and finally the SFT arm.
 5. **Do not touch anything in `data/`** — the fixes are in and gated. If a gate says a
    fix is missing, report it; do not improvise a different fix.
 6. **Log every action** (append a timestamped line to `runs/agent_log.md`).
-7. **If a gate fails: STOP, report the failure verbatim, do not work around it.**
+7. **ONE heavy probe at a time, and run it unbuffered.** Two probes ran at
+   once on 2026-11-30 and both died with `0xC0000005` in `VCRUNTIME140.dll`
+   because the machine ran out of **commit charge**. Use `python -u` so a
+   crash cannot leave a **0-byte log** that reads as "no output". Check the
+   headroom first: `python runs\_bench_nextstep_cost.py` refuses to run
+   without 8 GB free. Full detail: `docs/MACHINE_LIMITS.md`.
+8. **If a gate fails: STOP, report the failure verbatim, do not work around it.**
 
 ## 0. THE ONE COMMAND THAT MATTERS — the pipeline runner
 

@@ -87,6 +87,7 @@ A verdict may not be silently dropped — it gets marked REFUTED with the number
 | **Two heavy jobs will kill each other, and the symptom will not name the cause** | two probes died on 2026-11-30 with `0xC0000005` in `VCRUNTIME140.dll` — the cause was in the **Windows event log**, not in any log the probes wrote |
 | **A 0-byte log is a crash symptom, not "no output"** | Python block-buffers stdout when redirected; a crashed probe left an empty log. Run probes with `python -u` |
 | **A probe must not be able to erase an hour of work by being interrupted** | the next-step probe now writes its artefact **after every checkpoint** |
+| **An artefact must not lose information when it is re-run — merge, do not overwrite** | the cost benchmark's `--only-b1` run had replaced the B=8 measurement it was meant to complement; it now merges, and keeps a history of every commit reading |
 
 ---
 
@@ -261,3 +262,32 @@ that carried a field it never filled. Every one was found by a **check**,
 none raised an exception, and the last was found by the record's own
 verifier. **"The corrected probe" is not a state a project reaches once.**
 Full statement: `docs/PRETRAIN_DIVERGENCE.md` §3.5 and §6.1 rules 14–26.
+
+### F5. The trainer's exact next step — **REGISTERED, result pending**
+
+The contradiction in F1 — *the trajectory rises, yet every step lowers the
+loss* — is resolved by **reconstruction**, not by argument. The trainer's
+data policy is seeded and deterministic, so the trainer's **exact** next
+batch can be replayed, the real step recomputed with the checkpoint's own
+optimiser state, and the held-out loss measured before and after.
+**0 GPU-hours.**
+
+The interpretation was **registered before the arms ran**
+(`docs/PRETRAIN_DIVERGENCE.md` §3.6), and it is **code**, not prose:
+
+| case | condition | verdict it forces |
+|---|---|---|
+| **A** | the trainer's own step is **downhill** at every checkpoint, like the census's batch | the **data policy is exonerated**; the rise is the **accumulation** — the momentum and the curvature |
+| **B** | the trainer's own step is **uphill** while the census's batch is downhill | the trainer's **own data batches are harmful**; the data policy is implicated |
+| **C** | the step moves the held-out loss by less than 0.01 nats | the step is **neutral**; the damage is not its immediate effect |
+| **D** | anything else | **MIXED — no mechanism is claimed** |
+
+Three gates protect the arm: **V1a** (two independent reconstructions of
+the data windows must agree exactly), **V1b** (the replay must reproduce
+the checkpoint's own embedded loss), and **V6** (the comparison arm must
+reproduce the *other* probe's census arm — if it cannot, nothing the probe
+says may be believed). Plus the `lr = 0` control, which must move
+**exactly** nothing.
+
+**Result: pending.** The verdict, when it lands, is rendered from
+`runs/dk_nextstep.json` into `docs/PRETRAIN_DIVERGENCE.md` §3.6 — not typed.

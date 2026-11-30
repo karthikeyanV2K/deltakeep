@@ -309,6 +309,106 @@ def check_machine_limits() -> tuple[bool, str]:
     return _summary(rc, out)
 
 
+def check_nextstep_artifact() -> tuple[bool, str]:
+    """The next-step artefact must be COMPLETE and GATED.
+
+    The next-step probe resolves a paradox: the trajectory's loss rises,
+    yet the census's one-step test says every step lowers the held-out
+    loss. The probe answers it by reconstructing the trainer's EXACT next
+    step - which is only believable if three things hold:
+
+      * the replay is the trainer's data (V1a: two independent
+        reconstructions of the data windows agree exactly);
+      * the replay reproduces the checkpoint's own loss (V1b);
+      * the probe reproduces the OTHER probe's census arm (V6) - if it
+        cannot, its optimiser-state handling is wrong and everything it
+        says, including its headline arm, is void.
+
+    And the control must move EXACTLY nothing: an `lr = 0` arm that moved
+    0.0001 would mean the arm was not measuring what it claims to.
+    """
+    p = ROOT / "runs" / "dk_nextstep.json"
+    if not p.exists():
+        return False, "runs/dk_nextstep.json is missing (the probe has not run)"
+    j = json.loads(p.read_text(encoding="utf-8"))
+
+    # the artefact must name the code that produced it, and that code must
+    # be the code on disk right now
+    want = j.get("probe_sha256")
+    if not want:
+        return False, "the artefact does not record the probe's sha256"
+    probe = ROOT / "runs" / "_diag_dk_nextstep.py"
+    if not probe.exists():
+        return False, "runs/_diag_dk_nextstep.py is missing"
+    h = hashlib.sha256()
+    with probe.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest() != want:
+        return False, (f"the artefact was produced by a DIFFERENT version of "
+                       f"the probe (artefact {want[:12]}, on disk "
+                       f"{h.hexdigest()[:12]}) - re-run the probe")
+
+    # V1a: the structural order check
+    v1a = j.get("v1a_order_structural") or {}
+    if not v1a.get("checked"):
+        return False, "V1a (the structural data-order check) was not run"
+    if not v1a.get("agree"):
+        return False, ("V1a FAILED: two independent reconstructions of the "
+                       "trainer's data windows DISAGREE")
+
+    # V1b: the numeric replay validation
+    v1 = (j.get("v1b_replay_validation")
+          or j.get("v1_replay_validation") or {})
+    if not v1:
+        return False, "V1b (the replay validation) was not run"
+    if not v1.get("passed"):
+        return False, (f"V1b FAILED: the replay does not reproduce the "
+                       f"checkpoint's own loss (gap {v1.get('gap', 0.0):+.4f})")
+
+    # all three checkpoints, with every arm present
+    want_ck = {"step_1000.pt", "step_1250.pt", "step_1500.pt"}
+    cks = j.get("checkpoints") or {}
+    if set(cks) != want_ck:
+        return False, (f"the artefact has {sorted(cks)}, expected "
+                       f"{sorted(want_ck)}")
+    for ck, row in cks.items():
+        for key in ("v2_exact_next_step", "v3_lr0_control",
+                    "v4_momentum_zeroed", "v5_census_batch"):
+            if key not in row:
+                return False, f"{ck} has no '{key}' arm"
+        # the lr = 0 control must move EXACTLY nothing
+        aft = (row.get("v3_lr0_control") or {}).get("after", {})
+        bef = row.get("before", {})
+        for src in ("fineweb-EVAL", "drills-EVAL"):
+            if src in aft and src in bef:
+                d = abs(aft[src] - bef[src])
+                if d != 0.0:
+                    return False, (f"the lr=0 control at {ck} moved {src} by "
+                                   f"{d:.3e} - it must move exactly nothing")
+        # V6: the cross-artefact gate
+        v6 = row.get("v6_cross_artefact_gate") or {}
+        if not v6.get("checked"):
+            return False, f"V6 (the cross-artefact gate) was not run at {ck}"
+        if not v6.get("passed"):
+            return False, (f"V6 FAILED at {ck}: the probe does not reproduce "
+                           f"the other probe's census arm (|diff| "
+                           f"{v6.get('abs_diff', 0.0):.6f}) - nothing it says "
+                           f"may be believed")
+    return True, ("V1a, V1b, V3 and V6 all passed at three checkpoints, "
+                  "produced by THIS version of the probe")
+
+
+def check_nextstep_claims() -> tuple[bool, str]:
+    """A SECOND, independent reading of the next-step numbers.
+
+    The renderer proves the document matches the artefact. This proves the
+    artefact's numbers are in the document, read again with different code.
+    """
+    rc, out = run([sys.executable, "runs/_verify_nextstep_claims.py"])
+    return _summary(rc, out)
+
+
 def check_git_clean() -> tuple[bool, str]:
     rc, out = run(["git", "status", "--porcelain"])
     if rc != 0:
@@ -350,6 +450,10 @@ def build_checks(deep: bool, git: bool) -> list[Check]:
               func=check_pretrain_kernel_fixes),
         Check("the machine-limits document matches its artefacts",
               func=check_machine_limits),
+        Check("the next-step artefact is complete and gated",
+              func=check_nextstep_artifact),
+        Check("every next-step number is in the document",
+              func=check_nextstep_claims),
         Check("no checkpoint or tokenised corpus is tracked",
               func=check_no_weights_tracked),
     ]

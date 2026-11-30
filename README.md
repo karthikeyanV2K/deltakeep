@@ -110,6 +110,27 @@ text → ByteLevel BPE 32k (u16) → embed 768 (tied head)
 
   **Do not launch another pretraining arm until the mechanism is known.**
 
+- **THE CURRENT EXPERIMENT — the trainer's exact next step (0 GPU-hours).**
+  The open paradox is that the trajectory's loss **rises** while the census's
+  one-step test says every step **lowers** the held-out loss. The trainer's
+  data policy is seeded and deterministic, so the trainer's **exact** next
+  batch can be *replayed* rather than approximated, the real step recomputed
+  with the checkpoint's own optimiser state, and the held-out loss measured
+  before and after. The interpretation was **registered before the arms ran**
+  (`docs/PRETRAIN_DIVERGENCE.md` §3.6, cases A–D) and is **computed by the
+  renderer**, never typed. Three gates protect the arm: V1a (two independent
+  reconstructions of the data windows must agree exactly), V1b (the replay
+  must reproduce the checkpoint's own embedded loss) and **V6 (the comparison
+  arm must reproduce the *other* probe's census arm — if it cannot, nothing
+  the probe says may be believed).**
+
+  **Before running any probe on this laptop, read `docs/MACHINE_LIMITS.md`.**
+  Two probes died on 2026-11-30 because they ran at the same time: one
+  8-sequence forward+backward costs **18.0 GB of commit charge** against a
+  **41.16 GB** limit, and the failure mode is an access violation inside the
+  C runtime rather than a clean exception. `python runs\_bench_nextstep_cost.py`
+  measures the cost and **refuses to run** without 8 GB of headroom.
+
 ## Layout
 
 ```
