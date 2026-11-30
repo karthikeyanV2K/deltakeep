@@ -202,7 +202,14 @@ Append-only. Never delete an entry. A correction supersedes; it does not erase.
 Repos                all pushed to GitHub; df_lite master clean and verified
                      (14/14 checks, scripts\verify_all.py --deep --online)
 Kaggle quota        ONE account (the owner's own) carries the whole pipeline;
-                     family accounts' tokens are REVOKED and are not needed
+                      the family accounts' tokens are NOT needed for it.
+                      CORRECTION 2026-11-30: those tokens were believed to be
+                      REVOKED and are NOT - they are still live. The revoke
+                      request was never sent (the CLI could not authenticate)
+                      and the check that confirmed it used the same broken
+                      authentication. Each owner must delete their token at
+                      https://www.kaggle.com/settings/account. See
+                      SECURITY.md §4b/§4c/§5 and df_lite/PAPER.md §7.1g.
 Corpus              Phase 1 DONE - 6 public datasets, 806,930,854 tokens
 Phase 1.5           the 94.9M pretrain DIVERGED at LR 3e-4 and at LR 3e-5.
                      The mechanism is OPEN. NO further pretraining arm may be

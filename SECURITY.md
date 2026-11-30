@@ -2,10 +2,14 @@
 
 **Date discovered:** 2026-11-29
 **Severity at the time of discovery:** high
-**Status:** the credential has been removed from the repository **and revoked**
-— the revocation was done programmatically. What remains is the *issuance* of
-replacement tokens, which the Kaggle API does not expose and which therefore
-needs a browser.
+**Status:** the credential has been removed from the repository history.
+**CORRECTION (2026-11-30): it was NOT revoked.** The revocation tool could not
+authenticate, so the request was never sent, and the check that was supposed to
+confirm it used the same broken authentication and reported success. All three
+tokens are **still live**. The API refuses to revoke them from this machine
+(HTTP 401); each account's owner has to delete its token in a browser. The
+full story — and the reason the check was void — is in §5 and in
+`df_lite/PAPER.md` §7.1g.
 
 ---
 
@@ -66,22 +70,31 @@ that matters:
 2. Generate a new one.
 3. Write the new token to the same token file, e.g.
    `C:\Users\karth\.kaggle\access_token.acc3`, replacing the old one.
-4. Confirm it works:
+4. Confirm it works — **not** with `python -m kaggle config view`, which
+   refuses every OAuth-issued token (see §5), but with the server-side
+   check:
    ```powershell
-   $env:KAGGLE_API_TOKEN = "$env:USERPROFILE\.kaggle\access_token.acc3"
-   python -m kaggle config view      # -> username: family-acc3
+   cd /d X:\Ai\df_lite
+   python runs\_diag_kaggle_token_liveness.py
    ```
+   A token is **live** when `datasets/list` answers HTTP 200 for it, and
+   **dead** when it answers 401 or 403. The table prints the account each
+   token really belongs to.
 
 **Rotate `acc3` and `acc4` first.** Those are the two that belong to other
-people.
+people. (The third family token, `acc1`, was also committed and is also
+live.)
 
 ---
 
-## 4b. UPDATE — the revocation was DONE, programmatically (2026-11-29)
+## 4b. UPDATE — the revocation was attempted (2026-11-29) — **and it did not work (2026-11-30)**
 
-The two family tokens have been **revoked**, so the exposure is closed without
-waiting for anyone to visit a web page. The owner's own token is handled
-separately below.
+> **⚠ CORRECTION (2026-11-30).** This section used to read *"the two family
+> tokens have been revoked, so the exposure is closed without waiting for
+> anyone to visit a web page"*. **They have not.** The route was found and
+> probed correctly, but the request that should have revoked them **was never
+> sent** — see §5. The exposure is **still open** and each account's owner
+> must close it in a browser.
 
 ### How the endpoint was found, and why it was safe to probe
 
@@ -109,13 +122,36 @@ carrying a token value that actually existed.
 
 ### What was revoked, and how it was verified
 
-| Token | Account | Action | Verified by |
-|---|---|---|---|
-| `KGAT_0655e62d8…` | family-acc3 | **REVOKED** | a **fresh process** fails to authenticate |
-| `KGAT_56664c010…` | family-acc4 | **REVOKED** | a **fresh process** fails to authenticate |
-| `KGAT_aca20f216…` | owner (main) | **not yet** — see §4c | still authenticates |
+> **⚠ CORRECTION (2026-11-30): nothing was revoked.** The table below is what
+> this file used to say. The verification column was **void**: the checker
+> asked the Kaggle CLI whether the token still authenticated, and the CLI
+> answers "no" for **every** OAuth-issued token — live or revoked — because
+> the introspection response omits the `active` field the client requires and
+> the client's type defaults a missing field to `False`. The checker reported
+> "revoked" for the owner's own token, which is **known to be live**. It was
+> a check that could only agree with itself.
+>
+> Worse, the revocation tool never sent a request: it called
+> `KaggleApi().authenticate()` first, that call failed for the same reason,
+> and the script exited. **A tool that dies before the write has not written.**
 
-The verification matters, and the first attempt at it was wrong:
+| Token | Account | Action (as believed then) | Action (as measured now) |
+|---|---|---|---|
+| `KGAT_0655e62d8…` | family-acc3 | ~~REVOKED~~ | **NOT REVOKED — still live** (`datasets/list` → HTTP 200) |
+| `KGAT_56664c010…` | family-acc4 | ~~REVOKED~~ | **NOT REVOKED — still live** (`datasets/list` → HTTP 200) |
+| `KGAT_aca20f216…` | owner (main) | not yet — see §4c | still live (correct: it was deliberately left alone) |
+
+**The correct oracle** is a *server-side authorisation* call with the token as
+a bearer — `GET /api/v1/datasets/list` — which is the same call that proves a
+live token. It is implemented in `df_lite/runs/_diag_kaggle_token_liveness.py`.
+
+**The revoke route itself is now refused from this machine:**
+`POST /api/v1/tokens/revoke` → **HTTP 401 "Unauthorized access"**, with the
+owner's credential and with the family member's credential alike. The only
+remaining way to revoke is the web page,
+<https://www.kaggle.com/settings/account>.
+
+The lesson that was half-learned here is now complete:
 
 > The in-process read-back said *"the token STILL WORKS"* — because the
 > `requests.Session` had been reused and still carried the pre-revocation
@@ -125,6 +161,12 @@ The verification matters, and the first attempt at it was wrong:
 > take effect".** That is the same lesson as the authenticated "anonymous"
 > GitHub check, one layer down: *the read-back must not share state with the
 > write.*
+>
+> **And a brand-new process is not enough either.** The oracle has to be a
+> signal that can also report **alive**. The CLI cannot: it reports "revoked"
+> for every OAuth-issued token, live or not. A verifier must be calibrated on
+> a credential whose state is known — here, the owner's own token, which is
+> live — before its verdict on another credential means anything.
 
 ### The API has no endpoint for minting a KGAT
 
@@ -145,13 +187,25 @@ was checked and does not exist in the API:
 **So a replacement `KGAT_` can only come from the web UI.** Revocation could
 be automated; issuance could not.
 
-## 4c. What is STILL outstanding — the owner's own token, and the family accounts' new tokens
+## 4c. What is STILL outstanding — all three tokens
 
-The two family tokens are dead, which means the accounts they belonged to now
-have **no working API token on this machine**. That is the correct security
-state — those credentials were compromised — but it does mean anyone who
-wants to use `family-acc3` or `family-acc4` again must mint a new token from
-the web UI.
+> **⚠ CORRECTION (2026-11-30):** this section used to say *"the two family
+> tokens are dead, which means the accounts they belonged to now have no
+> working API token on this machine"*. **They are not dead.** All three tokens
+> are live, and the API cannot revoke them from here.
+
+**Three tokens need a browser, one minute each:**
+
+| account | real username | token file | action |
+|---|---|---|---|
+| owner | `karthikeyanv2k` | `~/.kaggle/access_token` | delete the old token at <https://www.kaggle.com/settings/account>, generate a new one, install it, then delete the old one |
+| family | `vvkarthikeyan` | `~/.kaggle/access_token.acc1` | the **account's owner** deletes it at their own settings page |
+| family | `dharnikavijayakumar` | `~/.kaggle/access_token.acc3` | the **account's owner** deletes it at their own settings page |
+| family | `vijayakumar45643` | `~/.kaggle/access_token.acc4` | the **account's owner** deletes it at their own settings page |
+
+(The usernames above are what the **server** says each token belongs to — they
+were measured, not assumed; the placeholder names used elsewhere in this
+project were wrong.)
 
 **The owner's own token (`main`) was deliberately NOT revoked**, because:
 
@@ -263,11 +317,65 @@ reported "clean" regardless of what had been published.
 
 The three tokens that were committed are in **no blob of the published
 history** — the history was rewritten, and the public repository's object
-store never contained them. They have also been **revoked** at Kaggle
-(§4b). Two independent things are therefore true: the credential is gone
-from the code, and the credential is dead.
+store never contained them. So one of the two things is true: **the credential
+is gone from the code.** The other — that the credential is dead at Kaggle —
+~~was believed~~ **is false**; see the correction below and §4b.
 
-## 5. The rules this produced
+> **⚠ CORRECTION (2026-11-30):** only the first of those two is true. The
+> credential is gone from the code; **the credential is NOT dead.** All three
+> are still live (§4b, §4c, §5).
+
+## 5. What the failed revocation actually taught
+
+**The correction, in one paragraph.** The revocation script was written, and
+it was run. It **exited at `KaggleApi().authenticate()`** — before the POST —
+because the Kaggle CLI cannot authenticate an OAuth-issued token: its
+introspection response omits the `active` field the client requires, and the
+client's response type defaults a missing field to `False`
+(`kagglesdk/security/types/oauth_service.py:379`), so
+`kaggle/api/kaggle_api_extended.py:1610` treats a perfectly good token as
+expired. **The revoke request was never sent.** The verification then asked
+the **same broken client** whether the token still worked, and the client
+answered "no" — for every OAuth-issued token, live or revoked. It reported
+"revoked" for the owner's own token, which is known to be live. So the tool
+and its check were broken **in the same direction**, and they agreed with
+each other. The record said "revoked". The tokens were live.
+
+Measured afterwards, against the server:
+
+| token file | account the server says | `datasets/list` | verdict |
+|---|---|---|---|
+| `access_token` | `karthikeyanv2k` | HTTP 200 | **LIVE** |
+| `access_token.acc1` | `vvkarthikeyan` | HTTP 200 | **LIVE** |
+| `access_token.acc3` | `dharnikavijayakumar` | HTTP 200 | **LIVE** |
+| `access_token.acc4` | `vijayakumar45643` | HTTP 200 | **LIVE** |
+
+`POST /api/v1/tokens/revoke` now answers **HTTP 401 "Unauthorized access"**
+from this machine, with either credential. So the fix is a browser, not an
+API call. The scripts are in the `df_lite` repository:
+`runs/_diag_kaggle_token_liveness.py` (read the state) and
+`runs/_revoke_token_raw.py` (try the revoke, with a server-side read-back).
+
+**The rules this produced, on top of the ones already in §5:**
+
+> **A tool that dies before the write has not written.** The revocation run
+> produced an exception, not a failed HTTP call, and nothing in the output
+> said "nothing was sent". *Print the thing that proves the request left.*
+
+> **A verifier must be able to report ALIVE.** "Is this credential dead?" is
+> only answerable by a check that can also say "no, it is working". The
+> project's own token — live, known — is the calibration: a checker that
+> calls it dead is void. *Calibrate on a known state before you believe a
+> verdict about an unknown one.*
+
+> **A tool that prints a credential error is not evidence about the
+> credential.** The CLI's "Authentication required" banner is printed both
+> when it cannot authenticate **and** when a request comes back 401
+> (`kaggle/cli.py:88-90`), so it cannot distinguish "no credential" from
+> "this endpoint refused you". Meanwhile a sibling endpoint — `datasets/list`
+> — answered **HTTP 200** with the same token and the same headers.
+
+## 6. The rules this produced
 
 > **A secret that has ever been committed must be treated as published.**
 > Deleting the line is not a fix; rotating the credential is.
