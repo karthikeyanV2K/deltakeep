@@ -1,6 +1,8 @@
-"""THE TRAINER'S EXACT NEXT STEP. 0 GPU-hours.
+"""THE TRAINER'S EXACT NEXT STEP. 0 GPU-hours.  (AMENDED v2)
 
     python runs/_diag_dk_nextstep.py
+    python runs/_diag_dk_nextstep.py --only 1250     # one checkpoint
+    python runs/_diag_dk_nextstep.py --v1-all         # the full 100-sample V1
 
 THE PARADOX THIS RESOLVES
 -------------------------
@@ -24,6 +26,10 @@ together:
 lowers the held-out loss by ~0.05 nats, 250 steps would lower it by ~12
 nats, not raise it by 0.35.
 
+(Every number quoted above comes from ANOTHER artefact - the checkpoints'
+own embedded loss, `runs/dk_census.json`, and `runs/dk_drift2.json` - and
+not from this probe. This file quotes NONE of its own results.)
+
 THE HYPOTHESIS THIS TESTS
 -------------------------
 (b) used the gradient of ONE fixed batch, and the trainer never used that
@@ -39,32 +45,93 @@ reconstructed - not approximated.
 
 THE CHECKS
 ----------
-  V1  REPLAY VALIDATION. Reconstruct the 100 micro-batch losses that the
-      checkpoint's embedded loss is the mean of, and compare the mean with
-      the embedded value. If the replay is wrong, this fails and NOTHING
-      else in this script may be believed. (The trainer computed those
-      losses with bf16 autocast; this probe uses fp32, so a small
-      difference is expected and a LARGE one is a failure.)
+  V1a THE ORDER, STRUCTURALLY. The replay's per-source window starts and
+       sequence counts are compared with `runs/dk_window.json`, which was
+       produced by a SEPARATE probe (`runs/_diag_dk_window.py`). Two
+       independent reconstructions of the same trainer's data order must
+       agree exactly. This costs no compute at all.
+
+  V1b REPLAY VALIDATION, NUMERICALLY. Reconstruct the micro-batch losses
+       that the checkpoint's embedded loss is the mean of, and compare the
+       mean with the embedded value. If the replay is wrong, this fails and
+       NOTHING else in this script may be believed. (The trainer computed
+       those losses with bf16 autocast; this probe uses fp32, so a small
+       difference is expected and a LARGE one is a failure.)
 
   V2  THE EXACT NEXT STEP. The trainer's real step S+1 - the real four
-      micro-batches, the real accumulated gradient, the real clipping, the
-      real lr from the schedule - applied to the checkpoint, and the
-      held-out loss measured before and after.
+       micro-batches, the real accumulated gradient, the real clipping, the
+       real lr from the schedule - applied to the checkpoint, and the
+       held-out loss measured before and after.
 
   V3  THE lr = 0 CONTROL. The same gradient, no step. Must move exactly
-      0.0000. A control that cannot fail is not a control.
+       0.0000. A control that cannot fail is not a control.
 
   V4  THE MOMENTUM-ZEROED ARM. The same fresh gradient with the stored
-      momentum wiped, so the step is carried by the fresh gradient alone.
+       momentum wiped, so the step is carried by the fresh gradient alone.
 
   V5  THE CENSUS'S ARM, for comparison. The same thing but with the
-      gradient of the one fixed batch the census used, so V2 and V5 differ
-      in exactly one thing: WHICH BATCH the trainer actually saw.
+       gradient of the one fixed batch the census used, so V2 and V5 differ
+       in exactly one thing: WHICH BATCH the trainer actually saw.
 
-READ-ONLY with respect to the checkpoints. Writes runs/dk_nextstep.json.
+  V6  THE CROSS-ARTEFACT GATE. V5 must REPRODUCE E8a from
+       `runs/dk_drift2.json` to within 0.01 nats. If it does not, this
+       probe's optimiser-state handling is wrong and NOTHING it says may be
+       believed - including V2. This is the control that catches a probe
+       that is confidently wrong.
+
+AMENDMENT A1 (2026-11-30) - ONE GRADIENT, THREE ARMS
+=====================================================
+As first written, V2, V3 and V4 each recomputed the trainer's gradient from
+scratch: 3 x 4 micro-batch forward+backward passes per checkpoint, when the
+three arms differ ONLY in what they do with the SAME gradient. The
+gradient is now computed ONCE and reused. The mathematics is unchanged -
+the arms still receive bit-identical gradients - and the arm cost falls by
+two thirds.
+
+AMENDMENT A2 (2026-11-30) - ONE SEQUENCE AT A TIME
+===================================================
+The first version forwarded all 8 sequences of a micro-batch in one call.
+MEASURED (`runs/_bench_nextstep_cost.py`, `runs/dk_nextstep_cost.json`),
+that costs **18.0 GB of commit charge for ONE forward+backward** - which is
+why two runs of this probe died on 2026-11-30 alongside another probe,
+and why the trainer's own 19.7 GB was traced to a single call rather than
+to the accumulation.
+
+The forward is now done ONE SEQUENCE AT A TIME. Measured cost of that
+change: the peak commit charge falls from **18.0 GB to 3.4 GB** (5.3x) and
+the wall clock falls by about 2% (the smaller GEMMs are marginally more
+efficient). The mathematics is unchanged: a mean over equal-length
+sequences is the mean of the per-sequence means, so the batch gradient is
+bit-for-bit the same quantity, accumulated in a different order.
+
+AMENDMENT A3 (2026-11-30) - V1 IS SAMPLED, AND SAYS SO
+=======================================================
+V1's 100 micro-batches cost 103 minutes of CPU - 72% of the whole probe -
+for ONE number. It is now computed from an evenly-spaced sample of 25 of
+those 100 micro-batches, and the artefact records the sample's STANDARD
+ERROR alongside the gap, so the comparison is a z-score rather than a loose
+tolerance. The claim is narrowed to match: "the replay reproduces the
+trainer's loss scale", not "the replay reproduces the trainer's exact
+100-micro-batch mean". `--v1-all` computes the full 100 if the time is
+ever available.
+
+DEFECT 7 (2026-11-30, found BY READING, before any arm ran)
+============================================================
+`EVAL_BATCH` was **1,000,000** while its own comment said "fineweb@3M is
+the census's train batch", and drift2's E8a - the arm V5 exists to compare
+against - uses offset **3,000,000**. So V5 would have used a DIFFERENT
+batch from the one it is supposed to reproduce, and the sentence "V2 and V5
+differ in exactly ONE thing" would have been false. The constant now
+matches the comment, and V6 (the cross-artefact gate) would have caught it
+anyway.
+
+READ-ONLY with respect to the checkpoints. Writes runs/dk_nextstep.json
+AFTER EVERY CHECKPOINT, so an interrupted run keeps what it finished.
 """
 from __future__ import annotations
 
+import gc
+import hashlib
 import importlib.util
 import json
 import os
@@ -76,9 +143,13 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+torch.set_num_threads(2)
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CORPUS_DIR = ROOT / "runs" / "corpus_real"
 OUT = ROOT / "runs" / "dk_nextstep.json"
+DRIFT2 = ROOT / "runs" / "dk_drift2.json"
+WINDOW = ROOT / "runs" / "dk_window.json"
 
 SEED = 13
 TOKENS = 178_416_000
@@ -87,7 +158,10 @@ ACCUM = 4
 SEQ = 1024
 CLIP = 1.0
 CKPTS = (1000, 1250, 1500)
-EVAL_BATCH = 1_000_000        # fineweb@3M is the census's train batch
+EVAL_BATCH = 3_000_000     # DEFECT 7 FIX - was 1_000_000; its own comment
+                           # said 3M, and drift2's E8a uses 3_000_000.
+V1_SAMPLE = 25            # AMENDMENT A3
+V1_ALL = 100              # the trainer's own window
 
 
 def load_module(name: str, path: pathlib.Path):
@@ -113,24 +187,41 @@ def _lower_priority() -> str:
         return f"could not lower the priority ({type(e).__name__}: {e})"
 
 
-PRIORITY = _lower_priority()
+def _as_np(x):
+    """A torch tensor or a numpy array -> a contiguous numpy array."""
+    if isinstance(x, torch.Tensor):
+        return x.detach().cpu().numpy()
+    return np.ascontiguousarray(x)
 
 
 def main() -> int:
     t0 = time.time()
+    only = None
+    for a in sys.argv[1:]:
+        if a.startswith("--only"):
+            only = int(a.split("=")[1]) if "=" in a else None
+    ckpts = (only,) if only else CKPTS
+    v1_n = V1_ALL if "--v1-all" in sys.argv else V1_SAMPLE
+
     print("=" * 76)
-    print("THE TRAINER'S EXACT NEXT STEP")
+    print("THE TRAINER'S EXACT NEXT STEP  (AMENDED v2)")
     print("=" * 76)
-    print(f"priority {PRIORITY}")
+    priority = _lower_priority()
+    print(f"priority {priority}")
+    print(f"torch {torch.__version__}, threads {torch.get_num_threads()}")
+    print(f"checkpoints {list(ckpts)}, V1 sample {v1_n} of {V1_ALL}")
 
     # ---- the probe helpers (reuse the corrected probe, do not re-implement)
     d2 = load_module("dk_drift2", ROOT / "runs" / "_diag_dk_drift2.py")
+    bench = load_module("dk_bench", ROOT / "runs" / "_bench_nextstep_cost.py")
     build_net = d2.build_net
     load_blob = d2.load_blob
     lr_at = d2.lr_at
     TieAware = d2.TieAware
     shard_tokens = d2.shard_tokens
     eval_loss = d2.eval_loss
+
+    print(f"commit: {json.dumps(bench.commit_info())}")
 
     # ---- the trainer's own data policy
     sys.path.insert(0, str(ROOT / "train"))
@@ -143,7 +234,9 @@ def main() -> int:
     print(f"data policy: seed {SEED}, per-source random start offsets, "
           f"contiguous walk")
 
-    # ---- the replay: capture micro-batches, instrumented ----
+    # ==================================================================
+    # THE REPLAY - the trainer's data order, reconstructed
+    # ==================================================================
     print()
     print("replaying the trainer's data order ...")
     wanted_next = {s + 1 for s in CKPTS}
@@ -183,72 +276,145 @@ def main() -> int:
         if micro_index % ACCUM == 0:
             step += 1
             if step == 1250:
-                # the last 100 micro-batches before the checkpoint was
-                # saved - the trainer's embedded loss is the mean of these
+                # The trainer saves `"loss": sum(losses[-100:]) / len(...)`,
+                # where `losses` holds ONE ENTRY PER MICRO-BATCH. So the
+                # embedded loss is the mean of the last 100 MICRO-batch
+                # losses, and this ring is exactly those 100.
                 window_1250 = list(ring)
     print(f"  replayed {micro_index} micro-batches = {step} optimizer steps")
     print(f"  captured the exact next step for {sorted(next_micro)}")
     print(f"  captured {len(window_1250)} micro-batches before step 1250")
-    print()
+
+    try:
+        probe_sha = hashlib.sha256(
+            pathlib.Path(__file__).read_bytes()).hexdigest()
+    except OSError:
+        probe_sha = None
 
     net = build_net()
     tie = TieAware(net)
-    out: dict = {"priority": PRIORITY, "seed": SEED,
+    out: dict = {"priority": priority, "seed": SEED,
                  "tokens_requested": TOKENS,
                  "starts": {n: int(corpus.starts[n]) for n in corpus.starts},
+                 "probe": pathlib.Path(__file__).name,
+                 "probe_sha256": probe_sha,
+                 "amendments": ["A1 one gradient, three arms",
+                                "A2 one sequence at a time",
+                                f"A3 V1 sampled at {v1_n} of {V1_ALL}"],
+                 "defect_fixed": "7 - EVAL_BATCH now matches drift2's E8a",
                  "checkpoints": {}}
 
     # ==================================================================
-    # V1  REPLAY VALIDATION
+    # V1a - THE ORDER, STRUCTURALLY (zero compute)
     # ==================================================================
+    print()
     print("=" * 76)
-    print("V1  REPLAY VALIDATION - does the reconstruction reproduce the")
-    print("    checkpoint's OWN embedded loss?")
+    print("V1a  THE ORDER, STRUCTURALLY - two independent reconstructions")
+    print("     of the trainer's data windows must agree exactly")
+    print("=" * 76)
+    v1a = {"checked": False}
+    if WINDOW.exists():
+        w = json.loads(WINDOW.read_text(encoding="utf-8"))
+        wstarts = {k: int(v) for k, v in (w.get("starts") or {}).items()}
+        mine = {k: int(v) for k, v in out["starts"].items()}
+        agree = wstarts == mine
+        v1a = {"checked": True, "source": "runs/dk_window.json",
+               "their_starts": wstarts, "our_starts": mine,
+               "agree": bool(agree)}
+        for k in sorted(set(wstarts) | set(mine)):
+            a, b = wstarts.get(k), mine.get(k)
+            mark = "OK " if a == b else "MISMATCH"
+            print(f"  {k:<14} theirs {a!s:>12}   ours {b!s:>12}   {mark}")
+        print(f"  V1a {'PASS' if agree else 'FAIL'}")
+        if not agree:
+            print("  V1a FAILED: two independent reconstructions of the trainer's")
+            print("  data order DISAGREE. NOTHING ELSE MAY BE BELIEVED.")
+            OUT.write_text(json.dumps(out, indent=2), encoding="utf-8")
+            return 1
+    else:
+        v1a = {"checked": False, "note": "runs/dk_window.json is missing"}
+        print("  runs/dk_window.json is missing - V1a skipped")
+    out["v1a_order_structural"] = v1a
+
+    # ==================================================================
+    # V1b - REPLAY VALIDATION, NUMERICALLY
+    # ==================================================================
+    print()
+    print("=" * 76)
+    print("V1b  REPLAY VALIDATION - does the reconstruction reproduce the")
+    print("     checkpoint's OWN embedded loss?")
     print("=" * 76)
     blob = load_blob(ROOT / "runs" / "s13_output" / "ckpts" / "step_1250.pt")
     base = tie.canonical_from_state_dict(blob["model"])
     embedded = float(blob.get("loss"))
     net.load_state_dict(tie.to_state_dict(base, None, 0.0))
+
+    # AMENDMENT A3: an evenly-spaced sample of the 100, not all 100.
+    stride = max(1, V1_ALL // v1_n)
+    sample = window_1250[::stride][:v1_n]
     losses = []
     with torch.no_grad():
-        for offs, bx, by in window_1250:
-            x = torch.from_numpy(bx)
-            y = torch.from_numpy(by)
-            lg = net(x)
-            l = nn.functional.cross_entropy(
-                lg.reshape(-1, lg.shape[-1]).float(), y.reshape(-1)).item()
-            losses.append(l)
+        for _offs, bx, by in sample:
+            n = bx.shape[0]
+            tot = 0.0
+            for i in range(n):
+                x = torch.from_numpy(_as_np(bx[i])).unsqueeze(0)
+                y = torch.from_numpy(_as_np(by[i]))
+                lg = net(x)
+                tot += float(nn.functional.cross_entropy(
+                    lg.reshape(-1, lg.shape[-1]).float(), y).item())
+                del lg
+            losses.append(tot / n)
+            if len(losses) % 5 == 0:
+                print(f"    {len(losses)}/{len(sample)} micro-batches "
+                      f"({time.time() - t0:.0f}s)")
     mean = float(np.mean(losses))
+    sd = float(np.std(losses, ddof=1)) if len(losses) > 1 else 0.0
+    se = sd / (len(losses) ** 0.5) if len(losses) > 1 else 0.0
     gap = mean - embedded
-    print(f"  reconstructed mean over the last 100 micro-batches : {mean:.4f}")
-    print(f"  the checkpoint's OWN embedded loss                  : {embedded:.4f}")
-    print(f"  gap                                                  : {gap:+.4f}")
-    ok = abs(gap) < 0.10
-    print(f"  V1 {'PASS' if ok else 'FAIL'}  (the replay reproduces the artefact)")
-    out["v1_replay_validation"] = {"reconstructed_mean": mean,
-                                   "embedded": embedded, "gap": gap,
-                                   "passed": bool(ok),
-                                   "n_micro_batches": len(losses)}
+    # the gate: the gap must be within 3 standard errors, plus a floor for
+    # the bf16-vs-fp32 difference the trainer's own numbers carry.
+    floor = 0.05
+    ok = abs(gap) <= 3.0 * se + floor
+    print(f"  sample                                   : {len(sample)} of "
+          f"{len(window_1250)} micro-batches (every {stride}th)")
+    print(f"  reconstructed mean                       : {mean:.4f}")
+    print(f"  the checkpoint's OWN embedded loss       : {embedded:.4f}")
+    print(f"  gap                                      : {gap:+.4f}")
+    print(f"  the sample's standard error              : {se:.4f}")
+    print(f"  gap / standard error                     : "
+          f"{(gap / se if se else float('inf')):+.2f}")
+    print(f"  V1b {'PASS' if ok else 'FAIL'}  (the replay reproduces the artefact)")
+    out["v1b_replay_validation"] = {
+        "reconstructed_mean": mean, "embedded": embedded, "gap": gap,
+        "n_micro_batches": len(losses), "sample_of": len(window_1250),
+        "stride": stride, "std_error": se, "std_dev": sd,
+        "z": (gap / se if se else None),
+        "tolerance": 3.0 * se + floor, "passed": bool(ok),
+        "note": ("the trainer computed these with bf16 autocast; this probe "
+                 "uses fp32, so a small difference is expected")}
     if not ok:
         print()
-        print("  V1 FAILED: the replay does not reproduce the checkpoint's own")
+        print("  V1b FAILED: the replay does not reproduce the checkpoint's own")
         print("  loss. NOTHING ELSE IN THIS SCRIPT MAY BE BELIEVED.")
         OUT.write_text(json.dumps(out, indent=2), encoding="utf-8")
         return 1
-    del blob
-    print()
+    del blob, base
+    gc.collect()
 
     # ==================================================================
-    # V2 / V3 / V4 / V5
+    # V2 / V3 / V4 / V5 / V6
     # ==================================================================
     eval_sets = {
         "fineweb-EVAL": shard_tokens("fineweb", "eval", 0),
         "drills-EVAL": shard_tokens("drills", "eval", 0),
     }
     fixed_train = shard_tokens("fineweb", "train", EVAL_BATCH)
+    census_micro = [(None, fixed_train[:, :-1], fixed_train[:, 1:])]
 
     def held_out(net_obj) -> dict:
-        return {k: eval_loss(net_obj, v) for k, v in eval_sets.items() if v is not None}
+        return {k: eval_loss(net_obj, v)
+                for k, v in eval_sets.items() if v is not None}
 
     def make_optimizer(blob_obj, lr):
         o = torch.optim.AdamW(net.parameters(), lr=lr, betas=d2.BETAS,
@@ -258,55 +424,100 @@ def main() -> int:
             g["lr"] = lr
         return o
 
-    def step_with(net_obj, opt_obj, micros, lr, zero_momentum=False):
-        """The trainer's own step: ACCUM micro-batches, CE/accum, clip, step."""
-        if zero_momentum:
-            for st in opt_obj.state.values():
-                if "exp_avg" in st:
-                    st["exp_avg"].zero_()
+    def snapshot(net_obj):
+        """The gradient as a list of (parameter, gradient) over the 121
+        UNIQUE parameters. `parameters()` de-duplicates the tied head, so
+        this is the correct space (Defect 1 and 2 of the corrected probe)."""
+        return [(p, p.grad.detach().clone())
+                for p in net_obj.parameters() if p.grad is not None]
+
+    def apply_grad(net_obj, snap):
+        net_obj.zero_grad(set_to_none=True)
+        for p, g in snap:
+            p.grad = g.clone()
+
+    def accumulate_grad(net_obj, micros, accum):
+        """The trainer's own accumulation, ONE SEQUENCE AT A TIME.
+
+        The trainer computes `CE(all 8192 tokens) / ACCUM` per micro-batch
+        and accumulates. A batch mean over equal-length sequences is the
+        mean of the per-sequence means, so `CE_i / (ACCUM * B)` summed over
+        the 8 sequences is the SAME quantity - and it costs 5.3x less
+        commit charge (AMENDMENT A2).
+        """
         net_obj.zero_grad(set_to_none=True)
         for _offs, bx, by in micros:
-            x = torch.from_numpy(bx)
-            y = torch.from_numpy(by)
-            lg = net_obj(x)
-            loss = nn.functional.cross_entropy(
-                lg.reshape(-1, lg.shape[-1]).float(), y.reshape(-1)) / ACCUM
-            loss.backward()
-        for g in opt_obj.param_groups:
-            g["lr"] = lr
+            n = bx.shape[0]
+            for i in range(n):
+                x = torch.from_numpy(_as_np(bx[i])).unsqueeze(0)
+                y = torch.from_numpy(_as_np(by[i]))
+                lg = net_obj(x)
+                loss = nn.functional.cross_entropy(
+                    lg.reshape(-1, lg.shape[-1]).float(), y) / (accum * n)
+                loss.backward()
+                del lg, loss
+        return snapshot(net_obj)
+
+    def arm(net_obj, base_params, opt_state, lr, grad_snap,
+            zero_momentum=False, step_lr=True):
+        """One AdamW arm on a PRE-COMPUTED gradient.
+
+        `opt_state` is the checkpoint's own optimizer state; a FRESH
+        optimizer is built for every arm so that one arm's zeroed momentum
+        cannot leak into the next.
+        """
+        net_obj.load_state_dict(tie.to_state_dict(base_params, None, 0.0))
+        opt = make_optimizer({"opt": opt_state}, lr if step_lr else 0.0)
+        if zero_momentum:
+            for st in opt.state.values():
+                if "exp_avg" in st:
+                    st["exp_avg"].zero_()
+        apply_grad(net_obj, grad_snap)
         gnorm = float(torch.nn.utils.clip_grad_norm_(net_obj.parameters(), CLIP))
-        opt_obj.step()
+        opt.step()
+        del opt
+        gc.collect()
         return gnorm
 
+    print()
     print("=" * 76)
     print("V2  THE EXACT NEXT STEP  vs  V5  THE CENSUS'S BATCH")
     print("=" * 76)
-    for s in CKPTS:
+    drift2 = None
+    if DRIFT2.exists():
+        drift2 = json.loads(DRIFT2.read_text(encoding="utf-8"))
+
+    for s in ckpts:
         print()
         print(f"  checkpoint step_{s}.pt")
         blob = load_blob(ROOT / "runs" / "s13_output" / "ckpts" / f"step_{s}.pt")
         base = tie.canonical_from_state_dict(blob["model"])
+        opt_state = blob["opt"]
         net.load_state_dict(tie.to_state_dict(base, None, 0.0))
         before = held_out(net)
         lr = lr_at(s)             # the trainer sets lr_at(step) for the
                                   # step that takes theta_s to theta_{s+1}
         row = {"lr": lr, "before": before}
 
-        # ---- V2: the trainer's EXACT next step ----
+        # ---- the trainer's gradient, ONCE (AMENDMENT A1) ----
+        t_arm = time.time()
         micros = next_micro[s + 1]
-        opt = make_optimizer(blob, lr)
-        gnorm = step_with(net, opt, micros, lr)
+        g_train = accumulate_grad(net, micros, ACCUM)
+        print(f"    the trainer's gradient: {len(micros)} micro-batches, "
+              f"{time.time() - t_arm:.0f}s")
+
+        # ---- V2: the trainer's EXACT next step ----
+        gnorm = arm(net, base, opt_state, lr, g_train)
         after = held_out(net)
-        row["v2_exact_next_step"] = {"after": after, "grad_norm_preclip": gnorm}
+        row["v2_exact_next_step"] = {"after": after,
+                                     "grad_norm_preclip": gnorm}
         print(f"    V2 exact next step (the trainer's own 4 micro-batches):")
         for k in before:
             print(f"       {k:<14} {before[k]:.4f} -> {after[k]:.4f}   "
                   f"delta {after[k] - before[k]:+.4f}")
 
         # ---- V3: lr = 0 control ----
-        net.load_state_dict(tie.to_state_dict(base, None, 0.0))
-        opt = make_optimizer(blob, 0.0)
-        step_with(net, opt, micros, 0.0)
+        arm(net, base, opt_state, lr, g_train, step_lr=False)
         after0 = held_out(net)
         row["v3_lr0_control"] = {"after": after0}
         print(f"    V3 lr=0 control (must move exactly 0.0000):")
@@ -315,9 +526,7 @@ def main() -> int:
                   f"delta {after0[k] - before[k]:+.4f}")
 
         # ---- V4: momentum zeroed ----
-        net.load_state_dict(tie.to_state_dict(base, None, 0.0))
-        opt = make_optimizer(blob, lr)
-        step_with(net, opt, micros, lr, zero_momentum=True)
+        arm(net, base, opt_state, lr, g_train, zero_momentum=True)
         after4 = held_out(net)
         row["v4_momentum_zeroed"] = {"after": after4}
         print(f"    V4 the same fresh gradient with the momentum WIPED:")
@@ -326,22 +535,12 @@ def main() -> int:
                   f"delta {after4[k] - before[k]:+.4f}")
 
         # ---- V5: the census's batch ----
-        net.load_state_dict(tie.to_state_dict(base, None, 0.0))
-        opt = make_optimizer(blob, lr)
-        net.zero_grad(set_to_none=True)
-        x = fixed_train[:, :-1]
-        y = fixed_train[:, 1:]
-        lg = net(x)
-        loss = nn.functional.cross_entropy(
-            lg.reshape(-1, lg.shape[-1]).float(), y.reshape(-1))
-        loss.backward()
-        for g in opt.param_groups:
-            g["lr"] = lr
-        gn5 = float(torch.nn.utils.clip_grad_norm_(net.parameters(), CLIP))
-        opt.step()
+        g_census = accumulate_grad(net, census_micro, 1)
+        gn5 = arm(net, base, opt_state, lr, g_census)
         after5 = held_out(net)
         row["v5_census_batch"] = {"after": after5,
-                                  "grad_norm_preclip": gn5}
+                                  "grad_norm_preclip": gn5,
+                                  "batch": f"fineweb@{EVAL_BATCH}"}
         print(f"    V5 the census's fixed batch (fineweb@{EVAL_BATCH:,}):")
         for k in before:
             print(f"       {k:<14} {before[k]:.4f} -> {after5[k]:.4f}   "
@@ -349,14 +548,43 @@ def main() -> int:
         print(f"    (V2 and V5 differ in exactly ONE thing: which batch the "
               f"trainer actually saw.)")
 
+        # ---- V6: the cross-artefact gate ----
+        v6 = {"checked": False}
+        if drift2 is not None:
+            e8 = drift2.get("e8_reconciliation", {}).get(f"step_{s}.pt")
+            if e8 is not None:
+                e8a = e8["e8a_census_step"]["delta"]
+                v5d = after5["fineweb-EVAL"] - before["fineweb-EVAL"]
+                diff = abs(v5d - e8a)
+                v6 = {"checked": True, "e8a_delta": e8a,
+                      "v5_delta": v5d, "abs_diff": diff,
+                      "tolerance": 0.01, "passed": bool(diff <= 0.01),
+                      "objective": "fineweb-EVAL"}
+                print(f"    V6 the cross-artefact gate: V5 {v5d:+.6f} vs "
+                      f"drift2's E8a {e8a:+.6f}   |diff| {diff:.6f}   "
+                      f"{'PASS' if diff <= 0.01 else 'FAIL'}")
+                if diff > 0.01:
+                    print("    V6 FAILED: this probe does not reproduce the")
+                    print("    other probe's census arm, so its optimiser-state")
+                    print("    handling is wrong and NOTHING it says may be")
+                    print("    believed - including V2.")
+        row["v6_cross_artefact_gate"] = v6
+
         out["checkpoints"][f"step_{s}.pt"] = row
-        del blob, opt
-        import gc
+        # write after EVERY checkpoint: an interrupted run keeps what it
+        # finished. (A probe's crash should not erase an hour of work.)
+        OUT.write_text(json.dumps(out, indent=2), encoding="utf-8")
+        print(f"    wrote {OUT.relative_to(ROOT)}")
+        del blob, base, g_train, g_census, opt_state
         gc.collect()
 
+    out["peak_memory"] = bench.mem()
+    out["commit"] = bench.commit_info()
+    out["elapsed_s"] = round(time.time() - t0, 1)
     OUT.write_text(json.dumps(out, indent=2), encoding="utf-8")
     print()
-    print(f"wrote {OUT.relative_to(ROOT)}  ({time.time() - t0:.0f}s)")
+    print(f"wrote {OUT.relative_to(ROOT)}  ({out['elapsed_s']:.0f}s)")
+    print(f"peak memory: {json.dumps(out['peak_memory'])}")
     return 0
 
 

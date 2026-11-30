@@ -83,13 +83,41 @@ each dataset, then push the three training arms and finally the SFT arm.
 >    `_diag_dk_onset.py`, `_diag_dk_census.py`, `_diag_dk_state.py`,
 >    `_diag_dk_drift2.py` (the CORRECTED geometry probe),
 >    `_diag_dk_tie_check.py` and `_diag_dk_names.py` (the two checks that
->    found the measurement defects). They are also **the only probes you may
->    trust for diagnostics**: the local `data/v3` corpus has **drifted** from
->    the published one (a different tokenizer), so any probe reading `data/v3`
+>    found the measurement defects), `_diag_dk_window.py` (reconstructs the
+>    trainer's exact data window), `_diag_dk_nextstep.py` (the trainer's
+>    exact next step). They are also **the only probes you may trust for
+>    diagnostics**: the local `data/v3` corpus has **drifted** from the
+>    published one (a different tokenizer), so any probe reading `data/v3`
 >    is measuring the wrong function. Use `runs/corpus_real/`.
 >
 >    ⚠ `runs/_diag_dk_drift.py` is the **DEFECTIVE v1** and is kept only for
 >    provenance. Do not use its conclusions; use `_diag_dk_drift2.py`.
+>
+> 6. **GATES: run these before you believe ANY probe's numbers.**
+>    **The front door is one command:**
+>    ```
+>    python runs\verify_all.py
+>    ```
+>    It runs everything below and prints one table with one verdict. It is
+>    read-only. It has its own proof that it can report a failure
+>    (`python runs\verify_all.py --self-test`).
+>
+>    The individual gates it runs:
+>    - `python runs\_diag_dk_paramspace_check.py` — 8 checks on the parameter
+>      space (121 unique parameters, 129 checkpoint keys, the tied head).
+>    - `python runs\_diag_dk_drift2_selftest.py` — 11 checks on the corrected
+>      probe's pure functions, including the sign of the central difference.
+>    - `python runs\_render_drift2_table.py --check` — does the write-up still
+>      match its artefact? (The renderer is the only thing that writes those
+>      tables; never type a number into them.)
+>    - `python runs\_verify_drift2_claims.py` — an independent check that every
+>      number in the write-up is in the artefact.
+>
+>    These are not decoration. The corrected probe had **two more defects of
+>    its own** after the first three were fixed, both found only when it was
+>    run **in full** rather than in its short mode, and the record's own
+>    verifier then found a sixth (an artefact field that was initialised and
+>    never filled).
 >
 > **Read `docs/PRETRAIN_DIVERGENCE.md` first.** It carries the original claim,
 > the measurement that falsified it, and the correction, side by side.

@@ -190,6 +190,24 @@ end-to-end and every gate is green. Next action is Phase 1.5 (pretrain).*
 > as one. The mechanism is still open, three candidate causes have been
 > measured and ruled out, and **no GPU run should be launched until the
 > mechanism is known.** See `docs/PRETRAIN_DIVERGENCE.md` (§3.2 the
-> falsification, §3.3 the corpus drift, §3.4 what was ruled out, §5.2 the
-> preregistered geometry test) — and note that the four zero-GPU probes in
-> `runs/` are **read-only** and cost nothing.
+> falsification, §3.3 the corpus drift, §3.4 what was ruled out, **§3.5 the
+> geometry test, run correctly**, §5.2 the preregistered geometry test) — and
+> note that the zero-GPU probes in `runs/` are **read-only** and cost nothing.
+>
+> **BEFORE BELIEVING ANY PROBE'S NUMBERS, RUN THE GATES.** One command
+> checks the whole record:
+> ```
+> python runs\verify_all.py
+> ```
+> It runs the probe's own gates (`runs\_diag_dk_paramspace_check.py` — 8
+> checks; `runs\_diag_dk_drift2_selftest.py` — 11 checks), checks that the
+> write-up matches its artefact (`runs\_render_drift2_table.py --check`),
+> checks every quoted number against the artefact with its own independent
+> formatting (`runs\_verify_drift2_claims.py` — 58 checks), checks that the
+> artefact is a **full** run and not the short mode, and prints **one table
+> with one verdict**. It is read-only, and it has its own proof that it can
+> report a failure (`python runs\verify_all.py --self-test`).
+>
+> The corrected probe had **two more defects of its own** after the first
+> three were fixed, so "it was fixed" is not a state this project has
+> reached.

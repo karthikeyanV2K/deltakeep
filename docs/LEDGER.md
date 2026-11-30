@@ -4,7 +4,7 @@
 > raw numbers; this file holds the *meaning*. Every entry states the number, the
 > comparison, and whether the comparison was controlled.
 
-**Last updated:** 2026-11-21
+**Last updated:** 2026-11-30
 
 ---
 
@@ -77,6 +77,16 @@ A verdict may not be silently dropped — it gets marked REFUTED with the number
 | Blended metrics hide domain truth | dfvm v12: blended loss 0.518 looked great; books were 3.82 |
 | A matched control is not optional | dfvm A1 vs A2 — the only reason DFVM was honestly demoted instead of oversold |
 | Never invent gates to explain a failure | dfvm standing decision, carried forward here |
+| **A mechanism hypothesis needs a control cell** | the "flat direction" hypothesis for the pretrain divergence was killed by the random-direction control it never had (`docs/PRETRAIN_DIVERGENCE.md` §3.5) |
+| **"The corrected probe" is not a state a project reaches once** | the corrected probe had **two more defects of its own**, found only when it was run **in full** rather than in its short mode; and a **sixth** was found by the record's own verifier (§3.5) |
+| **A gate that has never been seen to fail is unchecked** | the sign test was verified by **reintroducing the bug**; the self-test reported 4 FAILED and exited non-zero |
+| **Name the objective of every number** | E8's three arms were read on two different functions; the table whose job was to reconcile two measurements was mixing them (§6.1 rule 20) |
+| **A field you write is not a field you filled** | the artefact carried `"checkpoints": {}` — initialised, never populated, and readable as "no checkpoints were used" (§6.1 rule 24) |
+| **A record that cannot be checked with one command is not a record** | `python runs\verify_all.py` — one table, one verdict, and its own proof that it can report a failure (§6.1 rule 26) |
+| **A probe's memory footprint is part of its cost — measure it before you schedule it** | one 8-sequence forward+backward costs **18.0 GB of commit charge**; chunked to one sequence it costs **3.4 GB** and is 2% *faster* (`docs/MACHINE_LIMITS.md`, `runs/_bench_nextstep_cost.py`) |
+| **Two heavy jobs will kill each other, and the symptom will not name the cause** | two probes died on 2026-11-30 with `0xC0000005` in `VCRUNTIME140.dll` — the cause was in the **Windows event log**, not in any log the probes wrote |
+| **A 0-byte log is a crash symptom, not "no output"** | Python block-buffers stdout when redirected; a crashed probe left an empty log. Run probes with `python -u` |
+| **A probe must not be able to erase an hour of work by being interrupted** | the next-step probe now writes its artefact **after every checkpoint** |
 
 ---
 
@@ -93,12 +103,37 @@ any of the four repos.
 
 **Status:** identified, never executed. **Phase 2 of MASTER_PLAN.md.**
 
-### B2. Corpus v3 does not exist — **OPEN**
+### B2. Corpus v3 does not exist — **DONE (2026-11-29)**
 
 Corpus v1 = 87% TinyStories, 96% duplicate 64-grams, **eval tail verbatim-duplicated
 in train**, no instructions, no real-world prose, almost no code.
 
-**Status:** **Phase 1 of MASTER_PLAN.md.**
+**Corpus v3 was built and PUBLISHED on 2026-11-29.** Six separate **public**
+Kaggle datasets, `karthikeyanv2k/corpus-v3-{fineweb,wikipedia,stories,python,
+drills,instructions}-data`, carrying **806,930,854** tokens in total:
+
+| source | tokens |
+|---|---|
+| fineweb | 480,000,953 |
+| wikipedia | 120,000,593 |
+| stories | 120,000,085 |
+| python | 50,000,997 |
+| drills | 25,649,490 |
+| instructions | 11,278,736 |
+
+All six ship the **same** tokenizer (sha256 `73472b5c…`), all 40 leak-probe
+windows are clean, and every dataset is **digit-atom** and **claim-matched**.
+The 12 published shards are re-verified byte-for-byte against
+`runs/corpus_real/manifest.json`.
+
+> **A local rebuild is not the published artefact.** The local `data/v3` was
+> rebuilt with a *different* tokenizer after publication and is **void for
+> any diagnostic**. The only valid probe input is the published corpus. This
+> was one of the five measurement defects in `docs/PRETRAIN_DIVERGENCE.md`
+> §3.5, and it cost a whole round of wrong conclusions.
+
+**Status:** **DONE.** Phase 1 of `MASTER_PLAN.md`. The consequence — Phase 1.5
+diverged — is recorded in **Part F** below.
 
 ### B3. Episodic consolidation does not exist — **OPEN**
 
@@ -152,17 +187,77 @@ Append-only. Never delete an entry. A correction supersedes; it does not erase.
 | 2026-11-18 | "all four Kaggle tokens are the same account, one 30 h bucket" | 4 distinct accounts, 117.21 h visible, per-account quotas | `df_lite/KAGGLE_ACCOUNTS.md` — the old probe used `KAGGLE_CONFIG_DIR`, which CLI 2.2.5 ignores; it silently used the default token |
 | 2026-11-21 | "the 3-day deltakeep run left a step-5680 checkpoint in the chain dataset" | chain dataset `family-acc1/deltakeep-chain-v18` returns **403 from all 4 accounts** — checkpoint not currently reachable | `scripts/kaggle_inventory.py --datasets deltakeep-chain-v18` |
 | 2026-11-21 | "the DFVM pointer never learned" | the pointer learned **partially** — fresh routing 0.625 top-1; the in-run metric was off-domain for 21 of 22 events | `dfvm/RESULTS.md` Part 7 CORRECTION |
+| 2026-11-29 | "the learning rate is the cause, and 3e-5 is the fix" — an 800-step probe appeared to settle it | **REFUTED.** The probe was ~1.9× too short to reach the failure it was meant to exclude; the full 5,444-step re-run at 3e-5 **diverged anyway** (G0l fired at step 1530). Lowering the LR **delays** the onset (minimum at step 130–140 at 3e-4, at step 570 at 3e-5) and does not remove it | `docs/PRETRAIN_DIVERGENCE.md` §3.1–§3.2; `runs/_diag_dk_onset.py` |
+| 2026-11-30 | "the divergence is a flat direction — the model slides along a nearly-flat valley that curves upward, so the fix must be architectural" | **REFUTED by the control cell the preregistration required.** The drift direction raises the loss **several times more** than **random directions of the same length**, and the surface along it is **curved**. The measurement stands; the word "flat" and the inference that the fix must be architectural do not | `docs/PRETRAIN_DIVERGENCE.md` §3.5, §5.1, §5.2; `runs/dk_drift2.json` |
+| 2026-11-30 | "the divergence is caused by the learning rate, the architecture, or both" (marked ANSWERED on 2026-11-29) | **REOPENED.** The mechanism is **OPEN**. Ruled out **by measurement**: the corpus (independently verified), NaN/OOM/hardware, the seed (3 seeds, same shape), the optimiser's step size, any single destructive step, the unbounded retention state, the flat-direction hypothesis, and the noise-dominated-gradient hypothesis | `docs/PRETRAIN_DIVERGENCE.md` §3.4, §3.5, Part F below |
 
 ---
 
 ## PART E — CURRENT STATUS
 
 ```
-Repos                all 4 pushed to GitHub, 0 unpushed commits, 0 real content diffs
-Kaggle quota        4 accounts x 30h = 120h fresh (verified 2026-11-21)
-Local               RTX 3050 6GB, Python 3.13, PyTorch, Rust nightly 1.99
-Chain state         UNRESOLVED (see MASTER_PLAN.md 4.0.1) - does not block Phase 1
-Next                Phase 0.3 resolve chain state -> Phase 1 corpus v3 (free, CPU)
+Repos                all pushed to GitHub; df_lite master clean and verified
+                     (14/14 checks, scripts\verify_all.py --deep --online)
+Kaggle quota        ONE account (the owner's own) carries the whole pipeline;
+                     family accounts' tokens are REVOKED and are not needed
+Corpus              Phase 1 DONE - 6 public datasets, 806,930,854 tokens
+Phase 1.5           the 94.9M pretrain DIVERGED at LR 3e-4 and at LR 3e-5.
+                     The mechanism is OPEN. NO further pretraining arm may be
+                     launched until it is known.
+Diagnostics         all zero-GPU, read-only, and now checked by ONE command:
+                     python runs\verify_all.py
+Next                isolate the mechanism (Part F), THEN re-run Phase 1.5
 ```
 
 *Numbers, not vibes. One ledger.*
+
+---
+
+## PART F — THE PRETRAIN DIVERGENCE (2026-11-30) — **OPEN**
+
+**The full write-up, with every measurement, every falsified hypothesis and
+every measurement defect in place: `docs/PRETRAIN_DIVERGENCE.md`.**
+**The one-command check of this whole record: `python runs\verify_all.py`.**
+
+### F1. The observed fact — **PROVEN**
+
+| Claim | Number | Where |
+|---|---|---|
+| The trajectory's loss **rises** while every individual step still lowers it | held-out fineweb-EVAL 7.5253 → 7.8721 → 8.2287 across checkpoints 1000/1250/1500 | `runs/dk_census.json`, `runs/dk_drift2.json` |
+| The optimiser's own update points **along** the drift; the current gradient is **orthogonal** to it | cos(update, chord) **+0.55 → +0.78**; cos(grad, chord) **+0.0025 → +0.0029** | `runs/dk_drift2.json` (E7) |
+| The fresh gradient points **downhill**, the momentum points **uphill**, and the observed drift is their near-cancellation | E8a −0.039/−0.053/−0.063; E8b **+0.014/+0.022/+0.018**; E8c −0.049/−0.065/−0.069 (all on **fineweb-EVAL**) | `runs/dk_drift2.json` (E8) |
+
+### F2. What is ruled out — **REFUTED** (each by a measurement, not an argument)
+
+| Hypothesis | Verdict | The number that killed it |
+|---|---|---|
+| The corpus is wrong | **REFUTED** | 12 published shards re-fetched and re-hashed; 0 mismatches; 40 leak probes clean; digit-atom and claim-matched |
+| NaN / OOM / hardware | **REFUTED** | the loss stayed finite (6.8958) throughout |
+| The seed | **REFUTED** | 3 seeds, same shape of divergence |
+| The optimiser's step size | **REFUTED** | the Adam moment ratio is bounded and **shrinking** (mean 0.182 → 0.167); **0.000%** of coordinates above 10 |
+| A single destructive step | **REFUTED** | one real AdamW step lowers the held-out loss by ~0.05 nats; the `lr = 0` control moves exactly **+0.0000** |
+| The retention state explodes | **REFUTED** | max ‖S‖ **19.5** against the bound of 200; the growth is caused by *training*, not by the architecture at init |
+| **A flat direction** | **REFUTED** | the drift direction raises the loss **several times more** than **random directions of the same length**; the surface along it is **curved** |
+| The gradient is noise-dominated | **REFUTED** | mean pairwise cosine **+0.53 → +0.60**, signal fraction **0.76 → 0.80** |
+
+### F3. What is still open — **OPEN**
+
+1. the **MLP's parameter drift** creating a curved valley (the MLP is the
+   single largest carrier of the rise);
+2. the **retention write/decay gate imbalance** — the decay gate closes
+   while the write gate opens, so the state accumulates mass the read no
+   longer uses;
+3. the **momentum-versus-gradient direction gap** — the optimiser's update
+   follows the drift while its current gradient is orthogonal to it.
+
+### F4. The method lesson — **PROVEN, and it is the transferable part**
+
+Six defects had to be found and fixed before the control cell could be
+believed — a tied parameter that voided a whole group, a double-counted
+tensor that put the control itself in the wrong space, a consistency check
+that compared two different objectives, a **sign-flipped central difference**,
+a reconciliation table that **mixed its own objectives**, and an artefact
+that carried a field it never filled. Every one was found by a **check**,
+none raised an exception, and the last was found by the record's own
+verifier. **"The corrected probe" is not a state a project reaches once.**
+Full statement: `docs/PRETRAIN_DIVERGENCE.md` §3.5 and §6.1 rules 14–26.

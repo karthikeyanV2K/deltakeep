@@ -1,7 +1,18 @@
 """WHY does the deltakeep pretrain diverge? THE CORRECTED GEOMETRY TEST.
 
-v2. It fixes THREE defects found in v1 (`_diag_dk_drift.py`). Each defect
-was a MEASUREMENT defect, and each was found by a check, not by reading.
+v2. It fixes the measurement defects found in v1 (`_diag_dk_drift.py`) AND
+the two that were found in v2 itself the first time it was run in full.
+Every defect was a MEASUREMENT defect, and every one was found by a check,
+not by reading.
+
+**This file deliberately quotes NONE of its own results.** The numbers live
+in `runs/dk_drift2.json`, and the write-up is RENDERED from that artefact by
+`runs/_render_drift2_table.py`. That is not fussiness: a hard-coded figure
+in a probe's own prose is a figure that goes stale the moment the probe
+changes, and a stale figure quoted beside a fresh one is how a document
+ends up quietly inconsistent with itself. It already happened in this
+project - the quick run's ratio and the first full run's R-squared values
+were once quoted side by side, both true, from different runs.
 
 --------------------------------------------------------------------------
 DEFECT 1 - THE TIE VOIDED A GROUP (`_diag_dk_tie_check.py` proves it)
@@ -15,8 +26,8 @@ v1's D2 moved ONLY "embed.weight" and then called `load_state_dict`.
 then writes the UNCHANGED "head.weight" into the very same parameter -
 so the perturbation was UNDONE. The group measured the base model and
 reported a rise of exactly +0.0000, which v1 reported as "embed carries
-0.0% of the rise". It was an ARTEFACT. (The v1 "other" row, +0.2771,
-was really the tied embedding/head row.)
+0.0% of the rise". It was an ARTEFACT. (The v1 "other" row was really
+the tied embedding/head row.)
 
 FIX: every direction is built over the 121 UNIQUE parameters
 (`named_parameters()`, which de-duplicates the tie), and when a direction
@@ -46,50 +57,62 @@ the linear coefficient of a MIX-WEIGHTED curve's quadratic fit. Those are
 not the same function. v1 reported "the gradient and the curve AGREE:
 False".
 
-They DO agree - on a like-for-like basis. From v1's own numbers, the
-fineweb-EVAL finite-difference slope at alpha=0 is
-    (7.9462 - 7.8223) / 0.5 = +0.2478
-and the fineweb-EVAL gradient projection is +0.2579 - agreement to 4%.
-The mix-weighted fit's b = +0.0737 is an AVERAGING ARTEFACT: it mixes
-fineweb's +0.2478 with drills-EVAL's -0.0996 (the drills curve FALLS
-near alpha=0).
-
 FIX: the Taylor check is per source, against that source's own
-finite-difference slope on a FINE grid around alpha=0.
+finite-difference slope on a FINE grid around alpha=0. `loss_on_source()`
+exists for exactly this reason - it measures ONE objective with no mixing.
 
 --------------------------------------------------------------------------
-WHAT v1 ESTABLISHED, AND STILL STANDS
+DEFECT 4 - THE CENTRAL DIFFERENCE WAS SIGN-FLIPPED
 --------------------------------------------------------------------------
-* D0 VALIDATION PASSES: the probe's mix-weighted loss matches the
-  checkpoint's own embedded training loss to +0.29 / +0.02 / +0.13 nats.
-* The loss along the drift chord d = theta(1500) - theta(1250) is a
-  CONVEX BOWL: curvature 2a = +0.7068, R2 quadratic 0.996 vs linear
-  0.631, vertex at alpha = -0.104. The model is already slightly PAST
-  the bottom along its own recent drift direction.
-* The gradient at theta(1250) has essentially NO restoring force along
-  that motion (cos(grad, d) = +0.002) and its ABSOLUTE projection is
-  slightly POSITIVE (+0.2579): the gradient points very slightly UPHILL
-  along the direction the optimiser has been travelling.
-* THE FLAT-DIRECTION HYPOTHESIS IS FALSIFIED: d raises the loss 5.0x
-  more than random directions of the same length.
-* THE NOISE-DOMINATED-GRADIENT HYPOTHESIS IS FALSIFIED: the mean
-  pairwise cosine between gradients on different real batches is +0.60
-  and the signal fraction is 0.80.
+`central_slope()` collected the index of alpha = +h into a variable named
+`lo` and the index of alpha = -h into one named `hi`, then returned
+(L(-h) - L(+h)) / (2h) - the NEGATIVE of the central difference. The
+MAGNITUDES were right and the SIGNS were exactly inverted, so the Taylor
+check reported a disagreement of ~200% on every source when the two
+numbers actually agreed to a fraction of a percent.
+
+This was found only when v2 was first run IN FULL rather than in its short
+mode - and it was found by a CHECK, not by reading.
+
+FIX: the indices are named for what they hold (`plus`, `minus`), and the
+function's sign is locked down by `runs/_diag_dk_drift2_selftest.py`, whose
+sign check was VERIFIED by reintroducing the bug.
 
 --------------------------------------------------------------------------
-THE NEW MEASUREMENT (E7): WHERE DOES THE UPDATE DIRECTION COME FROM?
+DEFECT 5 - THE RECONCILIATION TABLE MIXED ITS OWN OBJECTIVES
 --------------------------------------------------------------------------
-v1 measured cos(STEP, d) = +0.61 and cos(GRAD, d) = +0.002. The step
-follows d; the gradient does not. Adam's update direction is
--m_hat / (sqrt(v_hat) + eps), i.e. it is the MOMENTUM buffer, not the
-current gradient. So the picture is: the momentum buffer carries the
-model along a direction the current gradient does not endorse.
+E8's three arms were read on TWO DIFFERENT FUNCTIONS: E8a and E8c on
+fineweb-EVAL, E8b (the momentum-only arm) on the MIX-WEIGHTED loss. In
+the short mode the only source WAS fineweb, so they coincided; the full
+run has three sources and they diverge. The table whose entire purpose was
+to reconcile two measurements was itself mixing them.
 
-That is a testable mechanism, and the checkpoints carry the Adam state
-that can test it. E7 measures, from the checkpoints' OWN optimizer state:
-  * cos(adam_update_direction, d) and cos(grad, d) side by side,
-  * the loss curve along the Adam update direction, with a random
-    direction of the same length as the control.
+FIX: every arm names its objective, and E7 records BOTH the mix-weighted
+and the fineweb-EVAL measurement of the same step.
+
+--------------------------------------------------------------------------
+DEFECT 6 - THE ARTEFACT CARRIED AN EMPTY FIELD
+--------------------------------------------------------------------------
+The artefact's `"checkpoints"` key was INITIALISED and NEVER FILLED, so it
+read `{}` while the write-up quoted step 1000/1250/1500. An empty field
+in an artefact is a small trap: a reader can conclude "no checkpoints were
+used" and be wrong. It was found by this project's own record verifier,
+not by reading the probe.
+
+FIX: the field is filled, AND the artefact now records the sha256 of this
+file - so an artefact can always be tied to the code that produced it.
+
+--------------------------------------------------------------------------
+THE MEASUREMENT
+--------------------------------------------------------------------------
+The probe measures the loss along the optimiser's own drift direction and
+compares it with RANDOM DIRECTIONS OF THE SAME LENGTH. That control is
+the whole point: a measurement with no control cannot tell "this direction
+is special" from "every direction is like this".
+
+It also measures (E7) where the optimiser's update direction comes from -
+from the checkpoints' OWN Adam state - and (E8) reconciles a contradiction
+between two earlier measurements by taking a third arm.
 
 --------------------------------------------------------------------------
 MEASUREMENT NOTES
@@ -109,6 +132,7 @@ from __future__ import annotations
 import argparse
 import copy
 import gc
+import hashlib
 import importlib.util
 import json
 import math
@@ -366,6 +390,31 @@ def loss_along(tie: TieAware, base: dict, direction: dict | None,
             "covered_weight": wsum}
 
 
+def loss_on_source(tie: TieAware, base: dict, direction: dict | None,
+                   alpha: float, source: tuple) -> float:
+    """The loss on ONE source, with no mixing at all.
+
+    DEFECT 5 (found by the FULL run, 2026-11-30). E8's three arms were
+    measured on TWO DIFFERENT OBJECTIVES: E8a and E8c were read on
+    fineweb-EVAL, while E8b (the momentum-only arm) was read on the
+    MIX-WEIGHTED loss. In the quick run those happened to be the same
+    function, because the quick run's only source WAS fineweb. The full
+    run has three sources, and the two objectives diverged - so the
+    reconciliation table was comparing a mix-weighted number with a
+    single-source number and calling it a decomposition.
+
+    This is the SAME class as Defect 3 (a gradient on one source against
+    a curve on another), and it appeared again, in the very table that
+    exists to reconcile two measurements. Every arm of that table now
+    names its objective, and the function that measures one source with
+    no mixing is here so nobody has to re-derive it.
+    """
+    label, ids, _w = source
+    sd = tie.to_state_dict(base, direction, alpha)
+    tie.net.load_state_dict(sd)
+    return eval_loss(tie.net, ids)
+
+
 def quadratic_fit(alphas: list[float], losses: list[float]) -> dict:
     a = np.asarray(alphas, dtype=np.float64)
     y = np.asarray(losses, dtype=np.float64)
@@ -393,12 +442,26 @@ def central_slope(alphas: list[float], losses: list[float],
 
     A global quadratic fit's linear coefficient is NOT the local slope on
     a strongly curved surface. The Taylor check must use the local slope.
+
+    DEFECT 4 (found by the FULL run, 2026-11-30). The first version of this
+    function collected the index of alpha = +h into a variable named `lo`
+    and the index of alpha = -h into one named `hi`, and then computed
+
+        (losses[hi[0]] - losses[lo[0]]) / (2*h)
+
+    which is (L(-h) - L(+h)) / (2h) - the NEGATIVE of the central
+    difference. The magnitudes were right and the signs were exactly
+    inverted, so the Taylor check reported a disagreement of ~200% on
+    every source when the two numbers actually agreed to ~0.2%.
+
+    The fix is below, and the indices are now named for what they hold
+    rather than for a position on the page.
     """
-    lo = [i for i, a in enumerate(alphas) if abs(a - h) < 1e-9]
-    hi = [i for i, a in enumerate(alphas) if abs(a + h) < 1e-9]
-    if not lo or not hi:
+    plus = [i for i, a in enumerate(alphas) if abs(a - h) < 1e-9]
+    minus = [i for i, a in enumerate(alphas) if abs(a + h) < 1e-9]
+    if not plus or not minus:
         return None
-    return (losses[hi[0]] - losses[lo[0]]) / (2 * h)
+    return (losses[plus[0]] - losses[minus[0]]) / (2 * h)
 
 
 # ----------------------------------------------------------------------
@@ -506,14 +569,37 @@ def main() -> int:
     sources_eval = [s for s in sources_eval if s[1] is not None]
     if args.quick:
         sources_eval = sources_eval[:1]
+    # the SINGLE source that E8a and E8c are read on. E8b must be read on
+    # the same one (Defect 5).
+    fineweb_src = next((s for s in sources_eval if s[0] == "fineweb-EVAL"),
+                       sources_eval[0])
     print("loss-scan sources: " +
           ", ".join(f"{n} (w={w})" for n, _, w in sources_eval))
+    print(f"E8's shared objective: {fineweb_src[0]} (all three arms)")
 
     train_ids = shard_tokens("fineweb", "train", 3_000_000)
     names = list(tie.canonical)
     slices = group_slices(names)
+    # DEFECT 6 (found by the record's own verifier, 2026-11-30). The
+    # artefact carried a `"checkpoints": {}` field that was INITIALISED
+    # and NEVER FILLED. An empty field in an artefact is a small trap: a
+    # reader (or a checker) sees `{}` and can conclude "no checkpoints
+    # were used", while the document quotes step 1000/1250/1500. The
+    # artefact and the write-up would be contradicting each other.
+    #
+    # The fix is to fill it - and to record WHICH VERSION of this probe
+    # produced the artefact, because this project's own rule is that "a
+    # log must name the version it certifies". Without that, an artefact
+    # cannot be tied to the code that made it.
+    try:
+        probe_sha = hashlib.sha256(
+            pathlib.Path(__file__).read_bytes()).hexdigest()
+    except OSError:
+        probe_sha = None
     out = {"torch": torch.__version__, "priority": PRIORITY,
            "quick": bool(args.quick),
+           "probe": str(pathlib.Path(__file__).name),
+           "probe_sha256": probe_sha,
            "unique_parameters": len(tie.canonical),
            "state_dict_keys": len(net.state_dict()),
            "tied_head": tie.tied_head, "checkpoints": {}}
@@ -537,6 +623,7 @@ def main() -> int:
     if len(base_by_ckpt) < 3:
         print("need all three checkpoints")
         return 1
+    out["checkpoints"] = metas          # DEFECT 6 FIX - see above
 
     # ---------------- D0: validation ----------------
     print()
@@ -872,9 +959,18 @@ def main() -> int:
         cos_u_g = flat_dot(upd, g) / (nu * ng) if nu and ng else None
 
         # ---- the REAL-SCALE measurements ----
+        # TWO OBJECTIVES, BOTH RECORDED, BOTH NAMED.
+        #   the mix-weighted loss   - what the trainer's objective looks like
+        #   the fineweb-EVAL loss    - the SAME objective E8a/E8c are read on
+        # Recording both is what Defect 5 was: the reconciliation table
+        # once compared a mix-weighted number with a single-source number.
         r0 = loss_along(tie, base_c, real, 0.0, sources_eval)
         r1 = loss_along(tie, base_c, real, 1.0, sources_eval)
         real_rise = r1["weighted"] - r0["weighted"]
+        # the SAME measurement, on the single source E8a/E8c use
+        fw0 = loss_on_source(tie, base_c, real, 0.0, fineweb_src)
+        fw1 = loss_on_source(tie, base_c, real, 1.0, fineweb_src)
+        fw_real_rise = fw1 - fw0
         # CONTROL 1: a random direction of the SAME length
         gseed = torch.Generator().manual_seed(97)
         rnd = {}
@@ -922,6 +1018,7 @@ def main() -> int:
             "moment_ratio_max": float(mr.max()),
             "moment_ratio_frac_above_1": float((mr > 1.0).mean()),
             "real_scale": {
+                "objective": "mix-weighted over the scan sources",
                 "loss_before": r0["weighted"],
                 "loss_after_one_real_step": r1["weighted"],
                 "real_step_rise": real_rise,
@@ -929,6 +1026,12 @@ def main() -> int:
                 "gradient_direction_same_length_rise": grad_rise,
                 "chord_at_same_length_rise": chord_real,
                 "alpha_of_real_step_on_chord": alpha_real,
+            },
+            "real_scale_fineweb_EVAL": {
+                "objective": "fineweb-EVAL only (the objective E8a/E8c use)",
+                "loss_before": fw0,
+                "loss_after_one_real_step": fw1,
+                "real_step_rise": fw_real_rise,
             },
         }
         rs = e7[name]["real_scale"]
@@ -957,11 +1060,15 @@ def main() -> int:
     print("E8  RECONCILING E7 WITH THE CENSUS'S ONE-STEP TEST")
     print("=" * 78)
     print("THE CONTRADICTION. The earlier census (_diag_dk_census.py, C4)")
-    print("ran ONE real AdamW step and measured the held-out loss FALLING")
-    print("by 0.0388 / 0.0527 / 0.0632 nats. E7 measures the optimiser's")
-    print("OWN momentum update, at the same scale, and the loss RISES by")
-    print("0.0142 / 0.0217 / 0.0180. One of these is wrong, or they are")
+    print("ran ONE real AdamW step and measured the held-out loss FALLING.")
+    print("E7 measures the optimiser's OWN momentum update, at the same")
+    print("scale, and the loss RISES. One of these is wrong, or they are")
     print("measuring different things.")
+    print()
+    print("(The two numbers are printed by the arms below, not written here:")
+    print(" a hard-coded figure in a probe's own prose is a figure that goes")
+    print(" stale the moment the probe changes - which is how the quick run's")
+    print(" numbers ended up quoted beside the full run's.)")
     print()
     print("THE CANDIDATE EXPLANATION: the census's step included a FRESH")
     print("GRADIENT (it back-propagated a training batch and called")
@@ -978,6 +1085,26 @@ def main() -> int:
     print("       the stored v_hat kept, the same fresh gradient applied)")
     print()
     eval_fineweb = shard_tokens("fineweb", "eval", 0)
+
+    def step_norm_of(opt_obj, lr, base_c) -> float | None:
+        """The norm of the parameter displacement the step ACTUALLY made.
+
+        Read back from the optimizer's own state AFTER the step, so it is
+        a measurement of what happened, not a re-derivation of what was
+        expected. Without it, "uphill" and "downhill" are not comparable:
+        a step of norm 0.01 and a step of norm 0.2 are different claims.
+        """
+        try:
+            info = adam_update_direction(
+                {"opt": opt_obj.state_dict(), "step": 0}, tie, lr)
+            if info is None:
+                return None
+            tie.base_now = base_c
+            real = real_step(tie, base_c, info)
+            return flat_norm(real)
+        except Exception:
+            return None
+
     e8 = {}
     for name in ("step_1000.pt", "step_1250.pt", "step_1500.pt"):
         blob = load_blob(CKPT_DIR / name)
@@ -1009,6 +1136,8 @@ def main() -> int:
         after = eval_loss(n2, eval_fineweb)
         e8a = {"before": before, "after": after, "delta": after - before,
                "grad_norm_preclip": gnorm}
+        n8a = step_norm_of(o2, lr, base_c)
+        e8a["step_norm"] = n8a
         del n2, o2
         gc.collect()
 
@@ -1027,22 +1156,37 @@ def main() -> int:
         o3.step()
         after3 = eval_loss(n3, eval_fineweb)
         e8c = {"before": before3, "after": after3, "delta": after3 - before3}
+        n8c = step_norm_of(o3, lr, base_c)
+        e8c["step_norm"] = n8c
         del n3, o3
         gc.collect()
 
         # ---- E8b: the momentum-only step (E7) ----
-        e8b = e7.get(name, {}).get("real_scale", {}).get("real_step_rise")
-        e8[name] = {"e8a_census_step": e8a,
+        # DEFECT 5 FIX: read E8b from the SAME objective as E8a/E8c.
+        # `real_scale` is the mix-weighted measurement; `real_scale_fineweb_EVAL`
+        # is the single-source one, and that is the one this table needs.
+        e7row = e7.get(name, {})
+        e8b = e7row.get("real_scale_fineweb_EVAL", {}).get("real_step_rise")
+        e8b_mix = e7row.get("real_scale", {}).get("real_step_rise")
+        e8[name] = {"objective": "fineweb-EVAL",
+                    "e8a_census_step": e8a,
                     "e8b_momentum_only": e8b,
+                    "e8b_momentum_only_mix_weighted": e8b_mix,
                     "e8c_fresh_gradient_only": e8c}
         eb_s = f"{e8b:+.6f}" if e8b is not None else "n/a"
+        eb_mix_s = f"{e8b_mix:+.6f}" if e8b_mix is not None else "n/a"
+        na_s = f"{n8a:.4f}" if n8a is not None else "n/a"
+        nc_s = f"{n8c:.4f}" if n8c is not None else "n/a"
         print(f"  {name:<16} fineweb-EVAL loss before {before:.4f}")
         print(f"  {'':<16} E8a census step (fresh grad + momentum): "
-              f"{after:.4f}   delta {e8a['delta']:+.6f}")
+              f"{after:.4f}   delta {e8a['delta']:+.6f}   "
+              f"step norm {na_s}")
         print(f"  {'':<16} E8b momentum-only (E7):"
-              f"{'':>18}   delta {eb_s}")
+              f"{'':>18}   delta {eb_s}   "
+              f"(mix-weighted: {eb_mix_s})")
         print(f"  {'':<16} E8c fresh-gradient-only:                 "
-              f"{after3:.4f}   delta {e8c['delta']:+.6f}")
+              f"{after3:.4f}   delta {e8c['delta']:+.6f}   "
+              f"step norm {nc_s}")
         blob = None
         gc.collect()
     out["e8_reconciliation"] = e8

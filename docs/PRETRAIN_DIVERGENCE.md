@@ -637,6 +637,322 @@ NaN, not an fp16 overflow, and not a state explosion.
 
 ---
 
+## 3.5 The geometry test, run correctly (2026-11-30) — the "flat direction" hypothesis is DEAD
+
+§5.2 below preregistered five predictions and three **mandatory** control
+cells for this test. The test was run. **The first version of the probe had
+three measurement defects, all of which were found by checks rather than by
+reading, and none of which raised an exception or printed a warning.** The
+corrected probe is `runs/_diag_dk_drift2.py`; the defective one is kept, byte-
+compatible with the result it produced, at `runs/_diag_dk_drift.py`
+(its output is preserved at `runs/dk_drift_v1_tiedefect.json`).
+
+**And then the "corrected" probe turned out to have two more of its own.**
+They were found when the corrected probe was first run **in full** rather
+than in its short mode, and then locked down with a self-test
+(`runs/_diag_dk_drift2_selftest.py`, 11 checks, all of which can fail). The
+point of recording that is not that the first version was bad — it is that
+**"the corrected probe" is not a state a project reaches once.** Every probe
+needs its own gate, and the gate has to be run against the probe *as it
+will actually be run*, not in a mode that happens to hide the defect.
+
+**And then the record's own verifier found a sixth — of a different kind.**
+The artefact carried a `"checkpoints": {}` field that was **initialised and
+never filled**, while the write-up quoted step 1000/1250/1500. An empty
+field in an artefact is a small trap: a reader (or a checker) sees `{}` and
+can conclude *"no checkpoints were used"*, and be wrong. It is the same
+family as this project's older rule — *a field you write is not a field the
+server reads* — except that here the field is never read at all.
+
+### The six defects
+
+| # | the defect | how it failed *silently* | what it produced |
+|---|---|---|---|
+| **1** | **A tied parameter voided a whole group.** `model/model.py` line 155: `self.head.weight = self.embed.weight`. The head and the embedding are **one tensor**, but the checkpoint carries **both** keys. `load_state_dict` writes the perturbed key and then writes the **unchanged** second key over the same parameter. | the group it belonged to **moved nothing at all** | a rise of exactly **+0.0000**, read as *"embed carries 0.0% of the rise"* |
+| **2** | **The tied tensor was counted twice.** `named_parameters()` yields **121** unique tensors; the checkpoint carries **129** keys (121 parameters + 7 buffers + the aliased head). | every length, every cosine and **the random-direction control itself** were computed in a space where one tensor was counted twice; and the control was voided as well, because the random values drawn for the two aliases disagreed and only one survived the load | `\|d\|` = 17.8869 instead of **15.8598**; the control cell did not control what it claimed to |
+| **3** | **The Taylor check compared two different objectives.** It compared `grad(base)·d` computed on **fineweb-EVAL** against the linear coefficient of the **mix-weighted** curve. | neither number was wrong; they answered different questions | a **"FAILED"** consistency check that was really an **objective mismatch** |
+| **4** | **The central difference was sign-flipped.** `central_slope()` collected the index of `alpha = +h` into a variable named `lo` and the index of `alpha = −h` into one named `hi`, then returned `(L(−h) − L(+h)) / (2h)` — the **negative** of the central difference. | the **magnitudes were right** and the signs were exactly inverted; nothing about the output looked wrong | the Taylor check reported a **~200% disagreement on every source** when the two numbers actually agreed to **~0.2%** — a spectacular "physical inconsistency" that was one sign |
+| **5** | **The reconciliation table mixed its own objectives.** E8's three arms were read on **two different functions**: E8a and E8c on **fineweb-EVAL**, but E8b (the momentum-only arm) on the **mix-weighted** loss. In the probe's short mode the only source *was* fineweb, so they coincided; the full run has three sources and they diverge. | every arm's number was individually correct and the table was still meaningless | a table whose entire purpose was to reconcile two measurements, quietly comparing a **mixture** against a **single source** — the very mistake it was written to expose, inside the write-up of the mistake |
+| **6** | **The artefact carried an empty field.** `"checkpoints": {}` was initialised in the output dictionary and never filled. | nothing read it, so nothing complained; but the artefact and the write-up could be read as contradicting each other | an artefact that could be misread as *"no checkpoints were used"*, when three were |
+
+Defect 1 is the dangerous one. A group that moved nothing reported **exactly
+zero** — a number that looks like a clean, believable, *negative* result, and
+it survived a whole run. The two proofs are standalone scripts so the finding
+cannot be re-derived by hand:
+
+- `runs/_diag_dk_tie_check.py` — sets `embed.weight[0,0] = 1.0`, loads it,
+  and shows the value is the **original** one again (the unchanged
+  `head.weight` was written over it).
+- `runs/_diag_dk_names.py` — prints the **121** unique parameter names against
+  the **129** checkpoint keys and names the 7 `blocks.*.mix.gamma` buffers.
+
+**Two new gates now guard these defect classes:**
+
+- `runs/_diag_dk_paramspace_check.py` — **8 checks, every one of which can
+  fail**, including the negative control that proves the defect is still live
+  in the model (a plain `load_state_dict` still voids the perturbation). Any new
+  probe must pass it before its numbers may be used.
+- `runs/_diag_dk_drift2_selftest.py` — **11 checks** on the corrected probe's
+  pure functions, including a rising line, a falling line, a curved
+  function, a **reversed** alpha grid, and a missing-grid-point case. The
+  sign test was **verified by reintroducing the bug**: with Defect 4 restored
+  the self-test reports **4 FAILED** and exits non-zero. A gate that has
+  never failed is not known to work.
+
+**And there is one command for the whole record.**
+
+```
+python runs\verify_all.py
+```
+
+It runs the probe's gates, checks that this document matches its artefact,
+checks **every quoted number** against the artefact with its own independent
+formatting, checks that the artefact is a **full** run and not the short
+mode, checks that the falsified hypotheses are still withdrawn in place,
+checks that the probe is reading the **published** corpus, and prints **one
+table with one verdict**. It is read-only. It has its own proof that it can
+report a failure (`python runs\verify_all.py --self-test`).
+
+*A family member — or a successor picking this up cold — must be able to
+check the record with one command, and must not have to guess which of the
+sixty scripts to run.*
+
+**And the numbers in this document are not typed.** Every table in §3.5 is
+**generated from the artefact** by `runs/_render_drift2_table.py`, which reads
+`runs/dk_drift2.json` and writes the marked regions of this file. Running it
+with `--check` reports whether this document still matches its artefact.
+This is the direct answer to a failure that happened in this very project:
+the quick run's ratio and the first run's R² values were once quoted side by
+side, both true, from different runs.
+
+### What the corrected probe found
+
+<!-- MEASUREMENT-TABLE:BEGIN -->
+**D0 — the probe against each checkpoint's own embedded loss.**
+
+| checkpoint | probe (mix-weighted) | embedded | gap |
+|---|---|---|---|
+| step 1000 | 6.4225 | 6.1354 | +0.2871 |
+| step 1250 | 6.6255 | 6.6021 | +0.0234 |
+| step 1500 | 6.7999 | 6.6737 | +0.1263 |
+
+The probe reads the **published** corpus, so the gaps are the probe's own error, not a mismatch of artefacts.
+
+**D1 — the loss along the drift chord `d` (‖d‖ = 15.8598).**
+
+- the curve is an **ascent** from the base: the full rise at α = 1 is **+0.3273 nats**
+- the **quadratic** fit beats the linear fit: R² 0.9956 vs 0.6525
+- curvature 2a = **0.6954** (positive ⇒ **curved**, not flat)
+- the vertex is at α = **−0.1088**
+
+**D5 — the Taylor check, per source, like for like.**
+
+| source | grad·d | local slope dL/dα | rel. disagreement | verdict |
+|---|---|---|---|---|
+| drills-EVAL | −0.0869 | −0.0872 | 0.003 | **PASS** |
+| fineweb-EVAL | +0.2579 | +0.2575 | 0.002 | **PASS** |
+| python-EVAL | −0.1062 | −0.1070 | 0.007 | **PASS** |
+
+Each source's **own** gradient is compared with **that source's own** local slope. The v1 probe compared one source's gradient with a mix-weighted curve and called the disagreement a physics failure; it was an objective mismatch.
+
+**D2 — which parameter group carries the rise.**
+
+| group | rise at α = 1 (nats) | share of the full rise |
+|---|---|---|
+| `embed(tied head)` | +0.2771 | 84.7% |
+| `retention` | +0.2130 | 65.1% |
+| `attn` | +0.0615 | 18.8% |
+| `mlp` | +0.3158 | 96.5% |
+| `norms` | +0.0048 | 1.5% |
+
+These are **counterfactuals, not a partition** — each row is the rise when *only* that group is moved, so the rows do not sum to 100%. The tied embedding/head is counted **once**.
+
+**D3 — THE CONTROL: random directions of the same length.**
+
+| direction | rise at α = 1 (nats) |
+|---|---|
+| the drift chord `d` | +0.3273 |
+| random, same length (mean of 3) | +0.0735 |
+
+**ratio = 4.455×.** The drift direction is **STEEPER** than a random direction of identical norm. This is the cell that killed the hypothesis.
+
+**D4 — is the gradient noise? (pairwise cosine across independent real batches)**
+
+| checkpoint | mean pairwise cosine | signal fraction | mean ‖g‖ |
+|---|---|---|---|
+| step 1000 | +0.5317 | 0.7590 | 9.8467 |
+| step 1250 | +0.5933 | 0.7975 | 13.1777 |
+| step 1500 | +0.6039 | 0.8048 | 16.0442 |
+
+**E7 — where the optimiser's update direction comes from.**
+
+| checkpoint | lr | ‖Adam update‖ | ‖real step‖ | cos(update, chord) | cos(grad, chord) | cos(update, grad) |
+|---|---|---|---|---|---|---|
+| step 1000 | 3.00e-05 | 2547.439 | 7.642e-02 | +0.5480 | +0.0028 | +0.0102 |
+| step 1250 | 3.00e-05 | 2522.754 | 7.567e-02 | +0.7564 | +0.0025 | +0.0342 |
+| step 1500 | 3.00e-05 | 2353.950 | 7.061e-02 | +0.7769 | +0.0029 | +0.0281 |
+
+The moment ratio is `|m̂|/(√v̂+ε)` — a direct measure of the gradient's per-coordinate **sign consistency**:
+
+| checkpoint | moment ratio mean | median | p99 | max |
+|---|---|---|---|---|
+| step 1000 | 0.1820 | 0.1246 | 0.8321 | 1.5756 |
+| step 1250 | 0.1834 | 0.1294 | 0.7859 | 1.4618 |
+| step 1500 | 0.1674 | 0.1123 | 0.7464 | 1.4194 |
+
+**The regime matters.** The real step is 7.64e-02 in norm, while the unit-normalised Adam update has norm 2547. Measuring at α = 1 on a unit-normalised vector would be a step about 33,337× too large, and it changes the answer's sign.
+
+**E7 at the real step scale — on BOTH objectives, each named.** The first full run measured the momentum arm on the mix-weighted loss while the E8 arms were read on fineweb-EVAL, so the reconciliation table was comparing two different functions. Every arm now names its objective.
+
+| checkpoint | objective | loss before | after one real step | rise | random control | gradient-direction control |
+|---|---|---|---|---|---|---|
+| step 1000 | mix-weighted over the scan sources | 6.2048 | 6.2108 | +0.005984 | −0.000042 | −0.084489 |
+| step 1000 | **fineweb-EVAL only** (the objective E8a/E8c use) | 7.5253 | 7.5395 | **+0.014150** | — | — |
+| step 1250 | mix-weighted over the scan sources | 6.4898 | 6.5356 | +0.045755 | −0.000089 | −0.143730 |
+| step 1250 | **fineweb-EVAL only** (the objective E8a/E8c use) | 7.8721 | 7.8939 | **+0.021740** | — | — |
+| step 1500 | mix-weighted over the scan sources | 6.8171 | 6.8387 | +0.021545 | −0.000197 | −0.192165 |
+| step 1500 | **fineweb-EVAL only** (the objective E8a/E8c use) | 8.2287 | 8.2467 | **+0.018007** | — | — |
+
+The optimiser's own update points **along** the drift; the current gradient is essentially **orthogonal** to it.
+
+**E8 — the reconciliation.** All three arms are read on the **same** objective (`fineweb-EVAL`).
+
+| arm | what it is | step 1000 | step 1250 | step 1500 |
+|---|---|---|---|---|
+| **E8a** | the census's step, reproduced **exactly** (fresh gradient + stored momentum) | −0.0388 | −0.0527 | −0.0632 |
+| **E8b** | the **momentum-only** step | +0.0142 | +0.0217 | +0.0180 |
+| **E8c** | a **fresh-gradient-only** step (momentum wiped) | −0.0486 | −0.0646 | −0.0689 |
+
+E8a reproduces the earlier census to four decimals, so the two measurements were never in conflict: **the fresh gradient points downhill, the momentum points uphill, and the observed drift is their near-cancellation.** The arms do not sum (the momentum and the gradient interact through the `v` channel, and E8c is a *different step length*).
+
+*(the corrected probe's full output is `runs/dk_drift2.json`; the defect-free parameter-space gate is `runs/_diag_dk_paramspace_check.py`)*
+<!-- MEASUREMENT-TABLE:END -->
+
+### The preregistered verdict
+
+<!-- VERDICT-TABLE:BEGIN -->
+| | prediction | verdict |
+|---|---|---|
+| **P1** | the drift direction is an **ascent** direction — the model is already past the bottom along its own recent motion | **PASS** — the full rise at α = 1 is +0.3273 nats |
+| **P2** | the surface along it is **curved** (positive quadratic curvature), not merely tilted | **PASS** — curvature 2a = 0.6954, quadratic R² 0.9956 vs linear 0.6525 |
+| **P3** | the optimiser does **not** systematically push along that direction (\|cos\| < 0.5) | **FAIL** — it points +0.55 → +0.78 along it, while the current gradient is +0.0025 → +0.0029 |
+| **P4** | the gradient is **noise-dominated** (mean pairwise cosine < 0.3) | **FAIL** — the cosine is +0.53 → +0.60 and the signal fraction 0.76 → 0.80. The gradient is *consistent*, not noisy |
+| **P5** | the ascent is **not** carried by one parameter group (no group exceeds 90% of the full rise) | **FAIL** — the largest is `mlp` at 96.5% |
+<!-- VERDICT-TABLE:END -->
+
+**The "flat direction" hypothesis is FALSIFIED by its own control cell.**
+<!-- CONTROL-VERDICT:BEGIN -->
+The drift direction raises the loss **4.455× more** than random directions of the **same length** (+0.3273 nats against a random mean of +0.0735), and the surface along it is **curved** (quadratic R² 0.9956 against linear 0.6525). The drift direction is **STEEPER**, not flatter.
+<!-- CONTROL-VERDICT:END -->
+The prediction in §5.1 is withdrawn in place.
+
+### The reconciliation (E8) — two measurements that appeared to contradict
+
+Three measurements did not fit together:
+
+<!-- CONTRADICTION-LIST:BEGIN -->
+1. the trajectory's loss **rises** (the checkpoints' own embedded training loss 6.1354 → 6.6021 → 6.6737; the probe's mix-weighted loss 6.4225 → 6.6255 → 6.7999);
+2. the census's C4 said one real AdamW step from each checkpoint **lowers** the held-out loss (0.0388 / 0.0527 / 0.0632 nats);
+3. the optimiser's own stored momentum update, at the same scale, **raises** it (0.0142 / 0.0217 / 0.0180).
+<!-- CONTRADICTION-LIST:END -->
+
+<!-- CONTRADICTION-NOTE:BEGIN -->
+(2) and (3) cannot both describe the same trajectory: if every step really lowered the loss by ~0.05 nats, 250 steps would lower it by ~13 nats — while the trajectory's loss **rose**.
+<!-- CONTRADICTION-NOTE:END -->
+
+**That contradiction was resolved by a third measurement, not by argument.**
+The census's step included a **fresh gradient** (it back-propagated a training
+batch and called `opt.step()`); the other measurement isolates the **stored
+momentum alone**. Three arms, all in the corrected probe:
+
+<!-- E8-TABLE:BEGIN -->
+**All three arms are read on the SAME objective** (`fineweb-EVAL`) — that is the whole point of this table, and it is recorded in the artefact, not assumed.
+
+| arm | what it is | step 1000 | step 1250 | step 1500 |
+|---|---|---|---|---|
+| **E8a** | the census's step, reproduced **exactly** (fresh gradient + stored momentum, real `opt.step()`) | **−0.0388** | **−0.0527** | **−0.0632** |
+| **E8b** | the **momentum-only** step (the stored `exp_avg`/`exp_avg_sq`, reconstructed) | **+0.0142** | **+0.0217** | **+0.0180** |
+| **E8c** | a **fresh-gradient-only** step (the stored momentum wiped, the same fresh gradient applied) | **−0.0486** | **−0.0646** | **−0.0689** |
+<!-- E8-TABLE:END -->
+
+E8a reproduces the census to four decimals, so the two measurements were
+never in conflict: **the fresh gradient points downhill, the momentum points
+uphill, and the observed drift is their near-cancellation.** (The three arms
+do not sum — the momentum and the gradient interact through the `v` channel,
+and E8c is a *different step length*, not a share of E8a. Read E8a − E8b as
+the marginal effect of adding the fresh gradient, which is the clean
+decomposition.)
+
+### The live lead: the momentum-versus-gradient direction gap
+
+This is the most direct description of what the optimiser is doing, and it is
+measured:
+
+<!-- MOMENTUM-TABLE:BEGIN -->
+| checkpoint | cos(optimiser's own Adam update, drift chord) | cos(current gradient, drift chord) |
+|---|---|---|
+| step 1000 | **+0.5480** | **+0.0028** |
+| step 1250 | **+0.7564** | **+0.0025** |
+| step 1500 | **+0.7769** | **+0.0029** |
+
+| checkpoint | moment ratio mean | median | p99 | max |
+|---|---|---|---|---|
+| step 1000 | 0.1820 | 0.1246 | 0.8321 | 1.5756 |
+| step 1250 | 0.1834 | 0.1294 | 0.7859 | 1.4618 |
+| step 1500 | 0.1674 | 0.1123 | 0.7464 | 1.4194 |
+<!-- MOMENTUM-TABLE:END -->
+
+<!-- MOMENTUM-PROSE:BEGIN -->
+The optimiser's own update points **along** the drift; the current gradient is essentially **orthogonal** to it. And the moment ratio `|m̂|/(√v̂+ε)` — a direct measure of the gradient's per-coordinate **sign consistency** — is only **0.17–0.18** on average (median 0.11–0.13, p99 0.75–0.83, max 1.42–1.58) at every checkpoint; the census (§3.4, C1) found **0.000% of coordinates above 10** at every checkpoint. Adam concentrates its update on the coordinates whose sign has been *consistent*; here that consistency is low, so the update is carried by a long-memory average that the current gradient does not endorse.
+
+Note that this is **not** the same as "the gradient is noise" (P4, FAILED): the gradients on different real batches are highly *consistent in value* (pairwise cosine +0.53 → +0.60, signal fraction 0.76 → 0.80). It is their **per-coordinate sign pattern** that is unstable from step to step, and Adam's update is sign-like.
+<!-- MOMENTUM-PROSE:END -->
+
+### Was any of this measured on a batch the model had already trained on?
+
+<!-- WINDOW:BEGIN -->
+**Which bytes did the failed run actually train on?** The trainer's data policy is a per-source **random start offset** with a **contiguous walk** (`BudgetedCorpus`), so the question has a definite answer and it can be *computed* rather than guessed: rebuild the plan with the trainer's own `budget.plan()`, build the trainer's own `BudgetedCorpus` with seed 13, and replay it.
+
+| source | start offset |
+|---|---|
+| drills | 190 |
+| fineweb | 139,054,127 |
+| instructions | 465 |
+| python | 9,756,209 |
+| stories | 91,815,920 |
+| wikipedia | 91,973,770 |
+
+**Were the probe's gradient batches already trained on?**
+
+| batch | in the training window? | seen by step 1000 | 1250 | 1500 |
+|---|---|---|---|---|
+| fineweb@3000000 | no | fresh | fresh | fresh |
+| fineweb@1000000 | no | fresh | fresh | fresh |
+| fineweb@20000000 | no | fresh | fresh | fresh |
+| fineweb@60000000 | no | fresh | fresh | fresh |
+| wikipedia@5000000 | no | fresh | fresh | fresh |
+| stories@30000000 | no | fresh | fresh | fresh |
+| python@2000000 | no | fresh | fresh | fresh |
+
+**Every gradient batch the probe family used was FRESH** — never trained on. The *"the probe measured a replayed batch"* explanation is therefore **falsified by measurement**, not merely unconsidered.
+
+<!-- WINDOW:END -->
+
+### What is still open
+
+Three candidates remain, and **no GPU run should be launched until one of
+them is isolated**:
+
+1. the **MLP's parameter drift** creating a curved valley (the MLP is the
+   single largest carrier of the rise);
+2. the **retention write/decay gate imbalance** (§3.4): the decay gate closes
+   while the write gate opens, so the state accumulates mass the read no
+   longer uses;
+3. the **momentum-versus-gradient direction gap** above — the optimiser's
+   update follows the drift while its current gradient is orthogonal to it.
+
+---
+
 ## 4. The fix: a gate that can fail
 
 The real cost was not the twelve GPU-hours. It was that **nothing complained**.
@@ -699,8 +1015,8 @@ kernel** (by `ast.parse`, not a copy of it), so what is tested is what ships.
 
 | # | question | status |
 |---|---|---|
-| 1 | Is the divergence caused by the learning rate, the architecture, or both? | **REOPENED (2026-11-30).** It was marked ANSWERED on 2026-11-29 and that answer was **wrong**: the 5,444-step re-run at LR 3e-5 **diverged** (G0l at step 1530). What is now established is that **lowering the LR delays the onset and does not remove it** (minimum at step 130-140 at 3e-4, at step 570 at 3e-5). The optimizer's step size is ruled out (§3.4: the Adam update ratio is bounded and shrinking, and one real step still improves held-out loss). **The mechanism is open.** See §3.2, §3.4. |
-| 2 | Is the retention state's unbounded magnitude the mechanism? | **not proven, and the strong form is now doubtful.** The first state measurement was taken on the drifted local corpus and is void. The re-run on the published corpus is in progress. What is already known: the existing `check_real.py` G5 bound is measured on *untrained* weights **and on random noise**, so it certifies nothing about a trained model on real data — it is a gate with the wrong scope. |
+| 1 | Is the divergence caused by the learning rate, the architecture, or both? | **REOPENED (2026-11-30).** It was marked ANSWERED on 2026-11-29 and that answer was **wrong**: the 5,444-step re-run at LR 3e-5 **diverged** (G0l at step 1530). What is now established is that **lowering the LR delays the onset and does not remove it** (minimum at step 130-140 at 3e-4, at step 570 at 3e-5). The optimizer's step size is ruled out (§3.4: the Adam update ratio is bounded and shrinking). **The mechanism is open.** See §3.2, §3.4, **§3.5** (the geometry test, run correctly: the "flat direction" hypothesis is **falsified by its own control cell**, and the live lead is the **momentum-versus-gradient direction gap** — the optimiser's own update points +0.55→+0.78 along the drift while the current gradient is orthogonal to it). |
+| 2 | Is the retention state's unbounded magnitude the mechanism? | **NO — the strong form is DEAD and closed.** The first state measurement was taken on the drifted local corpus and was void. Re-run on the **published** corpus (§3.4): the state grows 2.7× but the largest value anywhere is **19.5** against the G5 bound of **200**. The G5 gate was scope-blind — it measured a **random-init model on random noise** — and all four scope cells pass. The live signal is the *gates*: the decay gate closes (0.463 → 0.295), the write gate opens (0.503 → 0.549), and `max|v|` grows 3.5×. |
 | 3 | Where exactly is the LR threshold between 3e-5 and ~1.4e-4? | **the question is wrong as posed.** 3e-5 is *also* diverging, just later. There is no threshold to find between two diverging rates; the threshold (if there is one) is **below 3e-5**, and whether there is one at all is now doubtful, because §3.4 rules out the optimizer's step size as the amplifier. **Do not spend quota on a binary search over LR** until the mechanism is known — that search would be guessing at a symptom. |
 | 4 | Do the three arms need to be re-run? | **the s13 re-run is DONE and it DIVERGED.** Status QUEUED 17:50 → RUNNING 21:51 → ERROR 23:02:49; G0l fired at step 1530; no checkpoint published; the watcher refused to advance, so **no quota was spent on the other two arms**. The re-run at 3e-5 is **not** a fix. |
 | 5 | Is `model/retention.py` the right mechanism for this project? | **open, and it is the biggest question in deltakeep.** The project's thesis is a different maths (gradient step on the state, `deltakeep/core/`); the retention layer is an approximation of it. It demonstrably *reaches* 5.82 nats, and then demonstrably *walks away from that minimum*. **A model that trains for 570 steps and then leaves is not a trained model.** Until the mechanism is closed, the retention layer is not a candidate. |
@@ -743,10 +1059,11 @@ preregistered geometry test.
 > **⚠ The "flat direction" hypothesis is FALSIFIED (2026-11-30).** The
 > paragraph above predicted a **flat** direction and is **wrong about the
 > shape**. The geometry test was run (§3.5) and its **mandatory random-direction
-> control** settles it: the drift direction raises the loss **several times
-> more** than random directions of the **same length**. The surface along the
-> drift is **curved, not flat** (the quadratic fit beats the linear fit by a
-> wide margin, with positive curvature). The prediction is therefore withdrawn in its original wording.
+> control** settles it.
+<!-- RATIO-CLAIM:BEGIN -->
+> The drift direction raises the loss **4.455× more** than random directions of the **same length** (+0.3273 nats against a random mean of +0.0735), and the surface along it is **curved** (quadratic R² 0.9956 against linear 0.6525). The drift direction is **STEEPER**, not flatter.
+<!-- RATIO-CLAIM:END -->
+> The prediction is therefore withdrawn in its original wording.
 >
 > **What survives:** the diagnosis that this is a slow drift with downhill
 > individual steps; the exclusions (corpus, optimiser, single-step catastrophe,
@@ -758,7 +1075,7 @@ preregistered geometry test.
 > *"this direction is special"* from *"every direction is like this"*. The
 > "flat direction" reading was available from the very first geometry run — the
 > curve rose, it was simply never compared with anything. §3.5 records the
-> corrected probe, and the three measurement defects that had to be fixed
+> corrected probe, and the **five** measurement defects that had to be fixed
 > before the control could be believed at all.
 <!-- WITHDRAWN 2026-11-30 END -->
 
@@ -814,6 +1131,43 @@ control**. The script now says so in its own verdict section.
 Taylor check compares `grad(base)·d` with the curve's own linear term; if they
 disagree, the local geometry is not what the curve says and nothing derived
 from the curve is safe.
+
+### 5.2 VERDICT — the test was run, and the hypothesis it set out to test is DEAD
+
+**Read §3.5 first.** The verdict in brief:
+
+<!-- VERDICT-TABLE-5-2:BEGIN -->
+| | prediction | verdict |
+|---|---|---|
+| **P1** | the drift direction is an **ascent** direction — the model is already past the bottom along its own recent motion | **PASS** — the full rise at α = 1 is +0.3273 nats |
+| **P2** | the surface along it is **curved** (positive quadratic curvature), not merely tilted | **PASS** — curvature 2a = 0.6954, quadratic R² 0.9956 vs linear 0.6525 |
+| **P3** | the optimiser does **not** systematically push along that direction (\|cos\| < 0.5) | **FAIL** — it points +0.55 → +0.78 along it, while the current gradient is +0.0025 → +0.0029 |
+| **P4** | the gradient is **noise-dominated** (mean pairwise cosine < 0.3) | **FAIL** — the cosine is +0.53 → +0.60 and the signal fraction 0.76 → 0.80. The gradient is *consistent*, not noisy |
+| **P5** | the ascent is **not** carried by one parameter group (no group exceeds 90% of the full rise) | **FAIL** — the largest is `mlp` at 96.5% |
+<!-- VERDICT-TABLE-5-2:END -->
+
+**The "flat direction" hypothesis is FALSIFIED by the random-direction control
+that this section itself required.**
+<!-- RATIO-CLAIM:BEGIN -->
+The drift direction raises the loss **4.455× more** than random directions of the **same length** (+0.3273 nats against a random mean of +0.0735), and the surface along it is **curved** (quadratic R² 0.9956 against linear 0.6525). The drift direction is **STEEPER**, not flatter.
+<!-- RATIO-CLAIM:END -->
+The prediction in §5.1 is withdrawn in place.
+
+Two of the three amendments above also have to be recorded honestly:
+
+- The **Taylor check** in this section "failed" for a reason that was **not**
+  a physical inconsistency: it compared a gradient on **one** source with a
+  curve averaged over **several**. Like for like, the two agree to **0.2%**
+  — but only *after* a second defect (a sign-flipped central difference) was
+  found and fixed. Until then it reported a ~200% disagreement, which looked
+  like physics and was one sign. See §3.5, Defects 3 and 4.
+  The check now compares each source's own gradient with that source's own
+  local slope.
+- The `d` used here is the difference between two checkpoints **250 steps
+  apart**, so it is the **sum of ~250 optimiser steps**. `cos(step, d)` is
+  therefore confounded by construction, and the discriminating measurements are
+  **P4** and the **random-direction control** — exactly as this section said
+  before the run.
 
 ---
 
@@ -901,3 +1255,94 @@ from the curve is safe.
     bad step size, and a bad optimiser, and points at the **geometry**: the
     model is sliding along a nearly-flat valley that curves upward. **Look
     for the geometry before you buy more gradient steps.**
+    > **⚠ WITHDRAWN IN PART (2026-11-30, §3.5).** Every *measurement* in this
+    > rule stands; the **"flat direction"** inference does not. The mandatory
+    > random-direction control settles it.
+<!-- RATIO-CLAIM:BEGIN -->
+    > The drift direction raises the loss **4.455× more** than random directions of the **same length** (+0.3273 nats against a random mean of +0.0735), and the surface along it is **curved** (quadratic R² 0.9956 against linear 0.6525). The drift direction is **STEEPER**, not flatter.
+<!-- RATIO-CLAIM:END -->
+    > The hypothesis was killed by its own control cell. Rules 14–18 replace it.
+14. **A mechanism hypothesis needs a control cell.** A measurement with no
+    control cannot tell *"this direction is special"* from *"every direction
+    is like this"*. The "flat direction" reading was available from the very
+    first geometry run — the curve rose; it was simply never compared with
+    anything. A control cell is what turns a story into a test.
+15. **A tied parameter can silently void a perturbation.** The output head and
+    the embedding were **one tensor**; the checkpoint carried **both** keys;
+    and `load_state_dict` wrote the unchanged second key over the perturbed
+    first one. The group moved **nothing** and reported exactly **+0.0000**,
+    which was read as a finding for a whole run. *A zero in a decomposition
+    probe is more often a broken probe than an inert group.*
+16. **Count parameters the way the model does, not the way the checkpoint
+    does.** 121 unique tensors, 129 checkpoint keys. Every length, every
+    cosine and the **control cell itself** were computed in a space where one
+    tensor was counted twice.
+17. **Compare like with like.** A gradient on one source against a curve on
+    another source is not a Taylor check. The check "failed" only because it
+    compared two different objectives; like for like the magnitudes agree to
+    **better than 1% on every source** (0.16%, 0.29%, 0.71%). *A "FAILED"
+    consistency check is sometimes an objective mismatch, and the two demand
+    opposite responses.*
+18. **State the regime of a measurement in the units the system operates in.**
+    "The loss along the optimiser's update direction" was first taken at
+    `alpha = 1` on a *unit-normalised* vector — a step of norm ~10, about
+    **10,000×** the real one. At the real scale the same quantity changed sign
+    and changed meaning.
+19. **Reconcile a contradiction with a measurement, not with an argument.**
+    Two results that cannot both be true (the census's step lowers the loss;
+    the momentum update raises it) were resolved by a **third arm** that
+    reproduced the first to four decimals and isolated the second. Re-running
+    the earlier measurement *inside the new probe* is what turned a
+    contradiction into a decomposition.
+20. **Name the objective of every number, including the ones inside your own
+    reconciliation table.** E8's three arms were read on **two different
+    functions** — two on fineweb-EVAL, one on the mix-weighted loss. They
+    coincided in the probe's short mode because the only source *was*
+    fineweb; the full run has three sources and they diverge. The table whose
+    entire purpose was to reconcile two measurements was mixing them — the
+    exact mistake it was written to expose, inside the write-up of the
+    mistake. *If two numbers are to be subtracted, they must be the same
+    function, and that has to be checked, not assumed.*
+21. **"The corrected probe" is not a state a project reaches once.** The
+    corrected probe had **two more defects of its own**, both found by
+    running it **in full** rather than in its short mode: a **sign-flipped
+    central difference** (the magnitudes were right, the signs were exactly
+    inverted, and it produced a spectacular "~200% physical inconsistency"
+    where the two numbers actually agreed to **0.2%** on fineweb and to
+    **better than 1%** on every source), and the mixed objectives above.
+    Every probe needs **its own gate**, and the gate must be run against
+    the probe *as it will actually be run*. A short mode that is convenient
+    for iteration is also a mode that can **hide a defect**.
+22. **A gate that has never failed is not known to work.** The sign test was
+    verified by **reintroducing the bug**: with Defect 4 restored, the
+    self-test reports **4 FAILED** and exits non-zero. A check that cannot
+    fail is not a check; a check that has never been seen to fail is a check
+    nobody has tested.
+23. **Do not type a number that an artefact can produce.** Every table in
+    §3.5 is **rendered** from `runs/dk_drift2.json` by
+    `runs/_render_drift2_table.py`, and the renderer has a `--check` mode
+    that reports whether the document still matches the artefact. The
+    quick run's ratio and the first run's R² values were once quoted side
+    by side — both true, from different runs — which is precisely the kind
+    of quiet inconsistency this project keeps having to undo.
+24. **A field you write is not a field you filled.** The artefact carried a
+    `"checkpoints": {}` entry that was **initialised and never populated**,
+    so it read as *"no checkpoints were used"* while the write-up quoted
+    three. Nothing read it, so nothing complained. *An empty field in an
+    artefact is a trap for the next reader, and the next reader is the
+    person who has to decide whether to trust it.*
+25. **An artefact must name the code that produced it.** The artefact now
+    records the sha256 of the probe that wrote it. This project's own older
+    rule — *"a log must name the version it certifies"* — applies to
+    artefacts too, and it is what makes "this artefact was produced by the
+    final version of the probe" a checkable statement rather than an
+    assumption. *If the artefact cannot say which code made it, then the
+    code on disk and the artefact have an unbreakable relationship.*
+26. **The record needs one front door.** `runs/verify_all.py` runs the
+    probe's gates, checks that the write-up matches its artefact, checks
+    every quoted number against the artefact, checks that the artefact is a
+    **full** run and not the short mode, and prints **one table with one
+    verdict**. It is read-only. It has its own proof that it can report a
+    failure (`--self-test`). *A family member (or a successor picking this
+    up cold) must be able to check the record with one command, and must
+    not have to guess which of the sixty scripts to run.*

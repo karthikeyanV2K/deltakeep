@@ -1,6 +1,6 @@
 # HARD TRUTHS - AND HOW WE BREAK EVERY STONE
 (the no-coma plan: every wall gets a workaround; every "no" gets an alternative)
-2026-11-01
+2026-11-01 · **updated 2026-11-30** (STONE 5 broken; STONE 8 added)
 
 ## THE ONE REAL NO (said once, honestly, then never again as an excuse)
 Training GPT-6 itself from scratch: impossible for anyone outside the labs that
@@ -50,6 +50,16 @@ BREAK: corpus v2 on Kaggle CPU (FREE, and the local NVMe never touches it):
        FineWeb-Edu + Wikipedia + real python + instruction pairs + teacher-synthesized
        QA; MinHash dedup; leak-checked per-source evals.
 VERDICT: breakable, ~1 CPU session to build.
+>> **UPDATED 2026-11-29 — THIS STONE WAS BROKEN. The data exists now.**
+>> Corpus v3 was built and PUBLISHED: six public Kaggle datasets,
+>> `karthikeyanv2k/corpus-v3-{fineweb,wikipedia,stories,python,drills,
+>> instructions}-data`, **806,930,854** tokens, all six sharing one tokenizer
+>> (sha256 `73472b5c…`), all 40 leak-probe windows clean, digit-atom and
+>> claim-matched. The 12 shards are re-verified byte-for-byte against
+>> `runs/corpus_real/manifest.json`.
+>>
+>> **And the stone's CAUSE was not the blocker anyway.** The pretrain that
+>> used this corpus **diverged** (STONE 8). The data was never the wall.
 
 ## STONE 6: no local "life" today (psychological stone)
 TRUTH: our weights are not the only path to local quality. Open weights exist NOW.
@@ -65,14 +75,51 @@ BREAK: cloud-first ops (done: chain dataset + kernel outputs); SD card = cold ar
        USER ACTION: run Samsung Magician / chkdsk full scan; plan drive replacement.
 VERDICT: contained; needs one user-side action.
 
+## STONE 8: the 94.9M pretrain DIVERGES, and we do not yet know why
+TRUTH: all three pretraining arms at LR 3e-4 diverged, and so did the full
+       5,444-step re-run at LR 3e-5. The learning rate is **not** the fix.
+       The mechanism is **OPEN**.
+BREAK: (a) ISOLATE IT FIRST - nine candidate causes have been ruled out **by
+          measurement** (corpus, NaN/OOM/hardware, seed, optimiser step size,
+          a single destructive step, the retention state, the "flat direction"
+          hypothesis, the noise-dominated-gradient hypothesis, and the
+          "replayed batch" explanation). The live leads are the **MLP's
+          parameter drift**, the **retention write/decay gate imbalance**, and
+          the **momentum-versus-gradient direction gap**.
+       (b) THEN RE-RUN. Every diagnostic is **zero-GPU and read-only**, and
+          the whole record is checked by **one command**:
+          `python runs\verify_all.py`.
+VERDICT: **open, and honestly so.** Do not launch another pretraining arm
+        until the mechanism is known - the guard publishes no checkpoint on
+        divergence, so a blind run costs GPU quota and buys nothing.
+>> **Full record: `docs/PRETRAIN_DIVERGENCE.md`.**
+>> **The method lesson is the transferable part:** getting to a control cell
+>> that could be believed took **six defects** — a tied parameter that voided
+>> a whole group, a double-counted tensor that put the control itself in the
+>> wrong space, a consistency check comparing two different objectives, a
+>> **sign-flipped central difference**, a reconciliation table that mixed its
+>> own objectives, and an artefact that carried a field it never filled. Every
+>> one was found by a **check**, none raised an exception, and the last was
+>> found by the record's own verifier. **"The corrected probe" is not a state
+>> a project reaches once, and a gate that has never been seen to fail is a
+>> gate nobody has tested.**
+
 ## HONEST SCOREBOARD
 IMPOSSIBLE: GPT-6 from scratch; GPT-6-size weights on 6GB VRAM; frontier data free.
 POSSIBLE:   frontier-CLASS behavior per byte, local = inherited/distilled weights
             + post-training + retrieval + episodic O(1) memory + Rust edge runtime.
 PROVEN:     O(1) parity exact (state diff 0); chain hardened (loud failures);
-            evals honest (negatives printed).
+            evals honest (negatives printed); corpus v3 published and
+            independently verified (806,930,854 tokens, 12/12 shards
+            byte-identical); the "flat direction" hypothesis for the pretrain
+            divergence is **falsified by its own control cell**.
+OPEN:       **why the 94.9M pretrain diverges (STONE 8).** Everything else
+            that is missing is missing for a *known* reason.
 
 ## ORDER OF ATTACK (cheapest life first)
+0. FIRST:     isolate the pretrain divergence (STONE 8) - zero GPU, and no
+               further pretraining arm may be launched until it is known.
+               `python runs\verify_all.py` checks the whole record.
 1. TODAY:      Ollama/Qwen3-4B on the 3050 (feel the life) + Phase 0 chain rebuild
                (resume training at 11,500 with all fixes)
 2. WEEK 1-2:   finish 305m to 36,610; corpus v2 on Kaggle CPU in parallel

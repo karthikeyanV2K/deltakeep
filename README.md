@@ -23,6 +23,8 @@ terms — see `LICENSE-NOTES.md`).
 | code, results, preregistrations, analysis | this repository |
 | the six tokenized `corpus-v3-*` datasets | public on Kaggle (`karthikeyanv2k/corpus-v3-*`) |
 | the publication gate | `scripts/publish_gate.py` |
+| **the one-command record check** | **`python runs\verify_all.py`** |
+| **what this laptop can and cannot do** | **`docs/MACHINE_LIMITS.md`** |
 | the security record | `SECURITY.md` |
 | the codebase analysis | `CODEBASE_ANALYSIS.md` |
 
@@ -87,6 +89,26 @@ text → ByteLevel BPE 32k (u16) → embed 768 (tied head)
   Next unlock: bigger base (V2-BIG) - in-context copy needs scale.
 - v2 levers: 1.2B tokens, MTP ablation, chunk-kernel speedup, fast prefill,
   more local-attn layers (domain-switch mitigation)
+- **PHASE 1.5 (the 94.9M pretrain) DIVERGED — and the record says so.**
+  All three arms at LR 3e-4 diverged, and so did the full 5,444-step re-run
+  at LR 3e-5. **The learning rate is not the fix.** The mechanism is still
+  open. The corrected write-up, with every measurement, every falsified
+  hypothesis and every measurement defect in place, is
+  **`docs/PRETRAIN_DIVERGENCE.md`** — and the whole record is checked by
+  **one command**:
+
+  ```powershell
+  python runs\verify_all.py
+  ```
+
+  It runs the probes' own gates, checks that the write-up still matches its
+  artefact, checks **every quoted number** against the artefact with its own
+  independent formatting, checks that the artefact is a full run and not the
+  probe's short mode, and prints **one table with one verdict**. It is
+  read-only, and it has its own proof that it can report a failure
+  (`python runs\verify_all.py --self-test`).
+
+  **Do not launch another pretraining arm until the mechanism is known.**
 
 ## Layout
 

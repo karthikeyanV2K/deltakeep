@@ -1,0 +1,42 @@
+{
+  "captured_hours": 24,
+  "machine": "karth",
+  "events": [
+    {
+      "log": "Application",
+      "id": 1000,
+      "provider": "Application Error",
+      "time": "2026-11-30 06:43:21",
+      "message": "Faulting application name: python.exe, version: 3.14.150.1013, time stamp: 0x68e4e95f\r\nFaulting module name: VCRUNTIME140.dll, version: 14.42.34438.0, time stamp: 0x782c6426\r\nException code: 0xc0000005\r\nFault offset: 0x0000000000011a89\r\nFaulting process id: 0x736C\r\nFaulting application start time: 0x1DD80574A97D3E0\r\nFaulting application path: C:\\Program Files\\Python314\\python.exe\r\nFaulting module path: C:\\Program Files\\Python314\\VCRUNTIME140.dll\r\nReport Id: 77e35c30-5419-46aa-bead-2b04ef9b8f09\r\nFaulting package full name: \r\nFaulting package-relative application ID: "
+    },
+    {
+      "log": "Application",
+      "id": 1000,
+      "provider": "Application Error",
+      "time": "2026-11-30 06:43:34",
+      "message": "Faulting application name: python.exe, version: 3.14.150.1013, time stamp: 0x68e4e95f\r\nFaulting module name: VCRUNTIME140.dll, version: 14.42.34438.0, time stamp: 0x782c6426\r\nException code: 0xc0000005\r\nFault offset: 0x0000000000011a89\r\nFaulting process id: 0x1840\r\nFaulting application start time: 0x1DD80646B4AFE0B\r\nFaulting application path: C:\\Program Files\\Python314\\python.exe\r\nFaulting module path: C:\\Program Files\\Python314\\VCRUNTIME140.dll\r\nReport Id: ce9800a7-ad2c-4943-915e-9437c62b1a1d\r\nFaulting package full name: \r\nFaulting package-relative application ID: "
+    },
+    {
+      "log": "System",
+      "id": 2004,
+      "provider": "Microsoft-Windows-Resource-Exhaustion-Detector",
+      "time": "2026-11-30 06:43:34",
+      "message": "Windows successfully diagnosed a low virtual memory condition. The following programs consumed the most virtual memory: python.exe (29548) consumed 19741614080 bytes, python.exe (6208) consumed 7618199552 bytes, and opencode.exe (13688) consumed 872390656 bytes."
+    },
+    {
+      "log": "Application",
+      "id": 1001,
+      "provider": "Windows Error Reporting",
+      "time": "2026-11-30 06:43:40",
+      "message": "Fault bucket 1739064270304797349, type 4\r\nEvent Name: APPCRASH\r\nResponse: Not available\r\nCab Id: 0\r\n\r\nProblem signature:\r\nP1: python.exe\r\nP2: 3.14.150.1013\r\nP3: 68e4e95f\r\nP4: VCRUNTIME140.dll\r\nP5: 14.42.34438.0\r\nP6: 782c6426\r\nP7: c0000005\r\nP8: 0000000000011a89\r\nP9: \r\nP10: \r\n\r\nAttached files:\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.555aae42-d875-43d8-b588-530ae71c4d47.tmp.mdmp\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.6192fa3f-fd14-4ab6-9df3-af77f6ca43fb.tmp.WERInternalMetadata.xml\r\nWPR_initiated_DiagTrackMiniLogger_OneTrace_User_Logger_20261113_1_EC_0_inject.etl\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.8c3fee0e-c798-46fd-b01d-3084edff67eb.tmp.etl\r\nWPR_initiated_DiagTrackMiniLogger_WPR System Collector_inject.etl\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.80473e73-6893-4300-b45f-4e04ade68bd1.tmp.etl\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.70ed4682-b074-4398-938a-13b4f8a5776b.tmp.csv\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.f3b8a5ec-8ba1-4eb0-8f56-f191e66288d3.tmp.txt\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.3b8520b9-5890-4843-9a54-e51e0d28f159.tmp.xml\r\n\r\nThese files may be available here:\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_python.exe_15ff5975b3954931c54a1efe9ea489e3e8945e8_fca8417e_e4bdb9e3-cbc3-4e24-952c-9ccc58bbfa3d\r\n\r\nAnalysis symbol: \r\nRechecking for solution: 0\r\nReport Id: 77e35c30-5419-46aa-bead-2b04ef9b8f09\r\nReport Status: 268435456\r\nHashed bucket: 0942a59411051d63382265bd691762a5\r\nCab Guid: 0"
+    },
+    {
+      "log": "Application",
+      "id": 1001,
+      "provider": "Windows Error Reporting",
+      "time": "2026-11-30 06:43:43",
+      "message": "Fault bucket 1739064270304797349, type 4\r\nEvent Name: APPCRASH\r\nResponse: Not available\r\nCab Id: 0\r\n\r\nProblem signature:\r\nP1: python.exe\r\nP2: 3.14.150.1013\r\nP3: 68e4e95f\r\nP4: VCRUNTIME140.dll\r\nP5: 14.42.34438.0\r\nP6: 782c6426\r\nP7: c0000005\r\nP8: 0000000000011a89\r\nP9: \r\nP10: \r\n\r\nAttached files:\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.76de6d91-564a-4dad-a1d9-d7790dc9446c.tmp.mdmp\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.4e09e076-6d69-4c93-9f51-a92c2cb2c496.tmp.WERInternalMetadata.xml\r\nWPR_initiated_DiagTrackMiniLogger_OneTrace_User_Logger_20261113_1_EC_0_inject.etl\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.51f19b40-84dc-4619-b8d7-c1320f713bf8.tmp.etl\r\nWPR_initiated_DiagTrackMiniLogger_WPR System Collector_inject.etl\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.e4c16863-c492-428e-8dbc-0312d31b3894.tmp.etl\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.4ae4e29b-da12-42f0-9239-8033ed347a34.tmp.csv\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.70fb1e32-edaf-4ad2-b520-1515d541c71f.tmp.txt\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\Temp\\WER.21f56432-dc8c-4c32-bc73-3076d920668d.tmp.xml\r\n\r\nThese files may be available here:\r\n\\\\?\\C:\\ProgramData\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_python.exe_15ff5975b3954931c54a1efe9ea489e3e8945e8_fca8417e_f468be65-cfb0-4454-b7df-c02bb65aad86\r\n\r\nAnalysis symbol: \r\nRechecking for solution: 0\r\nReport Id: ce9800a7-ad2c-4943-915e-9437c62b1a1d\r\nReport Status: 268435456\r\nHashed bucket: 0942a59411051d63382265bd691762a5\r\nCab Guid: 0"
+    }
+  ],
+  "note": "the event ids are 2004 (the Resource-Exhaustion-Detector's 'low virtual memory condition', with the per-process commit usage) and 1000/1001 (Application Error / Windows Error Reporting, with the faulting module, the exception code and the fault offset). The filter is deliberately specific to python.exe: a loose filter also collects an unrelated application's crash loop from the same morning."
+}

@@ -254,8 +254,12 @@ LR:       3e-4 -> 3e-5 cosine, warmup 500 (the existing S1 fix)
           is ruled out by measurement, the corpus is exonerated, and the
           retention-state explosion is closed (max |S| 19.5 against a bound
           of 200). The mechanism is still OPEN.
+          The geometry test was then run and it FALSIFIED the "flat
+          direction" hypothesis by its own random-direction control
+          (docs/PRETRAIN_DIVERGENCE.md section 3.5). The live lead is the
+          momentum-vs-gradient direction gap.
           **Do not launch this phase until the mechanism is known** - see
-          `docs/PRETRAIN_DIVERGENCE.md` sections 3.2-3.4 and 5.2. In
+          `docs/PRETRAIN_DIVERGENCE.md` sections 3.2-3.5 and 5.2. In
           particular, do NOT trust the two-point 3e-6 extrapolation.
 AMP:      bf16 on Ampere, fp16+scaler on T4 (Turing has no bf16 tensor cores)
 PRECISION: bf16 autocast, fp32 master weights (existing contract)
