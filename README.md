@@ -131,6 +131,18 @@ text → ByteLevel BPE 32k (u16) → embed 768 (tied head)
   C runtime rather than a clean exception. `python runs\_bench_nextstep_cost.py`
   measures the cost and **refuses to run** without 8 GB of headroom.
 
+  **The first full run of this probe FAILED its own V6 gate** — and that
+  failure is the most instructive result in the project. The cause was
+  **Defect 8**: PyTorch's `Optimizer.load_state_dict` keeps the saved state
+  **tensors by reference**, and `opt.step()` updates them **in place**, so
+  every arm that loaded the same checkpoint's optimiser state advanced a
+  **shared** momentum. Every check inside each probe agreed with itself;
+  only the check against an **independent** measurement could see that both
+  probes were wrong in the same way. The failed artefact is **preserved**
+  (`runs/dk_nextstep_v1_defect8.json`), the fix is in both probes, and a
+  one-minute regression gate (`runs/_diag_dk_v5_repro_check.py`) now proves
+  the census arm reproduces the reference to **0.000000** nats.
+
 ## Layout
 
 ```

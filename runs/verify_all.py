@@ -399,6 +399,57 @@ def check_nextstep_artifact() -> tuple[bool, str]:
                   "produced by THIS version of the probe")
 
 
+def check_defect8_fix() -> tuple[bool, str]:
+    """Defect 8 must stay fixed: the saved optimiser state must be COPIED.
+
+    The defect was that `Optimizer.load_state_dict` keeps the saved state
+    tensors BY REFERENCE and `opt.step()` mutates them IN PLACE, so every
+    arm that loaded the same checkpoint's optimiser state advanced a
+    SHARED momentum. The artefact of the cheap fix-check records both
+    halves of the proof:
+
+      * the corrected census arm REPRODUCES the other probe's E8a to
+        within the tolerance (the symptom of the defect was a consistent
+        ~2x discrepancy); and
+      * the checkpoint's saved state is UNCHANGED after the arm has
+        stepped (the mechanism of the defect).
+
+    This check reads the artefact rather than re-running the minute-long
+    check, so the front door stays fast - but the artefact records the
+    sha256 of the script that produced it, so a stale or hand-edited
+    artefact fails.
+    """
+    p = ROOT / "runs" / "dk_defect8_fix_check.json"
+    if not p.exists():
+        return False, ("runs/dk_defect8_fix_check.json is missing - run "
+                       "runs/_diag_dk_v5_repro_check.py")
+    j = json.loads(p.read_text(encoding="utf-8"))
+    if not j.get("reproduces"):
+        return False, (f"the census arm does NOT reproduce the reference "
+                       f"(|diff| {j.get('abs_diff', 0.0):.6f}, tolerance "
+                       f"{j.get('tolerance', 0.01)})")
+    if not j.get("saved_state_untouched"):
+        return False, ("the checkpoint's saved optimiser state was MUTATED "
+                       "by the arm - the defect is back")
+    want = j.get("probe_sha256")
+    if not want:
+        return False, "the artefact does not record the check's sha256"
+    script = ROOT / "runs" / "_diag_dk_v5_repro_check.py"
+    if not script.exists():
+        return False, "runs/_diag_dk_v5_repro_check.py is missing"
+    h = hashlib.sha256()
+    with script.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest() != want:
+        return False, (f"the artefact was produced by a DIFFERENT version of "
+                       f"the check (artefact {want[:12]}, on disk "
+                       f"{h.hexdigest()[:12]}) - re-run it")
+    return True, (f"the census arm reproduces the reference to "
+                  f"{j.get('abs_diff', 0.0):.6f} nats and the saved state is "
+                  f"untouched")
+
+
 def check_nextstep_claims() -> tuple[bool, str]:
     """A SECOND, independent reading of the next-step numbers.
 
@@ -450,6 +501,8 @@ def build_checks(deep: bool, git: bool) -> list[Check]:
               func=check_pretrain_kernel_fixes),
         Check("the machine-limits document matches its artefacts",
               func=check_machine_limits),
+        Check("the Defect 8 fix holds (the saved optimiser state is copied)",
+              func=check_defect8_fix),
         Check("the next-step artefact is complete and gated",
               func=check_nextstep_artifact),
         Check("every next-step number is in the document",

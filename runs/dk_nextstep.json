@@ -1,0 +1,203 @@
+{
+  "priority": "Win32 BELOW_NORMAL_PRIORITY_CLASS",
+  "seed": 13,
+  "tokens_requested": 178416000,
+  "starts": {
+    "fineweb": 139054127,
+    "python": 9756209,
+    "wikipedia": 91973770,
+    "instructions": 465,
+    "stories": 91815920,
+    "drills": 190
+  },
+  "probe": "_diag_dk_nextstep.py",
+  "probe_sha256": "b9cfc7ce25d0e43abd9e250cc8d88c283067e873503e427cd2476dce0358c940",
+  "amendments": [
+    "A1 one gradient, three arms",
+    "A2 one sequence at a time",
+    "A3 V1 sampled at 25 of 100"
+  ],
+  "defect_fixed": "7 - EVAL_BATCH now matches drift2's E8a",
+  "checkpoints": {
+    "step_1000.pt": {
+      "lr": 3e-05,
+      "before": {
+        "fineweb-EVAL": 7.525321006774902,
+        "drills-EVAL": 1.3883572816848755
+      },
+      "v2_exact_next_step": {
+        "after": {
+          "fineweb-EVAL": 7.4859466552734375,
+          "drills-EVAL": 1.3831701278686523
+        },
+        "grad_norm_preclip": 6.868366241455078
+      },
+      "v3_lr0_control": {
+        "after": {
+          "fineweb-EVAL": 7.525321006774902,
+          "drills-EVAL": 1.3883572816848755
+        }
+      },
+      "v4_momentum_zeroed": {
+        "after": {
+          "fineweb-EVAL": 7.476628303527832,
+          "drills-EVAL": 1.382832407951355
+        }
+      },
+      "v5_census_batch": {
+        "after": {
+          "fineweb-EVAL": 7.4460768699646,
+          "drills-EVAL": 1.3818349838256836
+        },
+        "grad_norm_preclip": 4.518685817718506,
+        "batch": "fineweb@3000000"
+      },
+      "v6_cross_artefact_gate": {
+        "checked": true,
+        "e8a_delta": -0.03876972198486328,
+        "v5_delta": -0.07924413681030273,
+        "abs_diff": 0.04047441482543945,
+        "tolerance": 0.01,
+        "passed": false,
+        "objective": "fineweb-EVAL"
+      }
+    },
+    "step_1250.pt": {
+      "lr": 3e-05,
+      "before": {
+        "fineweb-EVAL": 7.8721232414245605,
+        "drills-EVAL": 1.3600616455078125
+      },
+      "v2_exact_next_step": {
+        "after": {
+          "fineweb-EVAL": 7.824435710906982,
+          "drills-EVAL": 1.3531230688095093
+        },
+        "grad_norm_preclip": 8.360748291015625
+      },
+      "v3_lr0_control": {
+        "after": {
+          "fineweb-EVAL": 7.8721232414245605,
+          "drills-EVAL": 1.3600616455078125
+        }
+      },
+      "v4_momentum_zeroed": {
+        "after": {
+          "fineweb-EVAL": 7.813122749328613,
+          "drills-EVAL": 1.353772759437561
+        }
+      },
+      "v5_census_batch": {
+        "after": {
+          "fineweb-EVAL": 7.7708306312561035,
+          "drills-EVAL": 1.3529212474822998
+        },
+        "grad_norm_preclip": 5.746834754943848,
+        "batch": "fineweb@3000000"
+      },
+      "v6_cross_artefact_gate": {
+        "checked": true,
+        "e8a_delta": -0.05272245407104492,
+        "v5_delta": -0.10129261016845703,
+        "abs_diff": 0.04857015609741211,
+        "tolerance": 0.01,
+        "passed": false,
+        "objective": "fineweb-EVAL"
+      }
+    },
+    "step_1500.pt": {
+      "lr": 3e-05,
+      "before": {
+        "fineweb-EVAL": 8.228738784790039,
+        "drills-EVAL": 1.7221426963806152
+      },
+      "v2_exact_next_step": {
+        "after": {
+          "fineweb-EVAL": 8.159963607788086,
+          "drills-EVAL": 1.6857870817184448
+        },
+        "grad_norm_preclip": 9.8035306930542
+      },
+      "v3_lr0_control": {
+        "after": {
+          "fineweb-EVAL": 8.228738784790039,
+          "drills-EVAL": 1.7221426963806152
+        }
+      },
+      "v4_momentum_zeroed": {
+        "after": {
+          "fineweb-EVAL": 8.154590606689453,
+          "drills-EVAL": 1.7056005001068115
+        }
+      },
+      "v5_census_batch": {
+        "after": {
+          "fineweb-EVAL": 8.11298656463623,
+          "drills-EVAL": 1.6975157260894775
+        },
+        "grad_norm_preclip": 6.365896701812744,
+        "batch": "fineweb@3000000"
+      },
+      "v6_cross_artefact_gate": {
+        "checked": true,
+        "e8a_delta": -0.06322383880615234,
+        "v5_delta": -0.1157522201538086,
+        "abs_diff": 0.05252838134765625,
+        "tolerance": 0.01,
+        "passed": false,
+        "objective": "fineweb-EVAL"
+      }
+    }
+  },
+  "v1a_order_structural": {
+    "checked": true,
+    "source": "runs/dk_window.json",
+    "their_starts": {
+      "fineweb": 139054127,
+      "python": 9756209,
+      "wikipedia": 91973770,
+      "instructions": 465,
+      "stories": 91815920,
+      "drills": 190
+    },
+    "our_starts": {
+      "fineweb": 139054127,
+      "python": 9756209,
+      "wikipedia": 91973770,
+      "instructions": 465,
+      "stories": 91815920,
+      "drills": 190
+    },
+    "agree": true
+  },
+  "v1b_replay_validation": {
+    "reconstructed_mean": 6.572752595543862,
+    "embedded": 6.602123575210571,
+    "gap": -0.02937097966670965,
+    "n_micro_batches": 25,
+    "sample_of": 100,
+    "stride": 4,
+    "std_error": 0.14710476307579612,
+    "std_dev": 0.7355238153789806,
+    "z": -0.19966029007215882,
+    "tolerance": 0.49131428922738835,
+    "passed": true,
+    "note": "the trainer computed these with bf16 autocast; this probe uses fp32, so a small difference is expected"
+  },
+  "peak_memory": {
+    "rss_mb": 3327.5,
+    "vms_mb": 4552.1,
+    "peak_wset_mb": 4146.5,
+    "peak_pagefile_mb": 5627.8,
+    "peak_paged_pool_mb": 11.4
+  },
+  "commit": {
+    "commit_limit_gb": 41.16,
+    "commit_free_gb": 15.56,
+    "commit_used_gb": 25.6,
+    "physical_total_gb": 15.71,
+    "physical_available_gb": 2.17,
+    "memory_load_pct": 86
+  },
+  "elapsed_s": 4143.5
+}

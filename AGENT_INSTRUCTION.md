@@ -134,6 +134,22 @@ each dataset, then push the three training arms and finally the SFT arm.
 >    comparison arm must reproduce the OTHER probe's census arm — if it
 >    cannot, nothing the probe says may be believed).**
 >
+>    ⚠ **Defect 8 — already found and fixed, but you must not undo it.**
+>    PyTorch's `Optimizer.load_state_dict` keeps the saved state **tensors
+>    by reference**, and `opt.step()` updates `exp_avg`/`exp_avg_sq` **in
+>    place**. So loading the same checkpoint's optimiser state into several
+>    arms makes them **share** one momentum, and an arm that zeroes the
+>    momentum destroys it for the arm after it. **Always
+>    `copy.deepcopy` the saved state before `load_state_dict`.** The proof
+>    is `runs/_diag_dk_optstate_alias.py`; the regression gate is
+>    `runs/_diag_dk_v5_repro_check.py` (artefact
+>    `runs/dk_defect8_fix_check.json`), and `python runs\verify_all.py`
+>    requires it to pass.
+>
+>    ⚠ **Defect 9** — a gradient must be computed at the state it claims to
+>    describe. Reload the base state before **every** gradient, or you will
+>    measure the gradient at the previous arm's stepped weights.
+>
 >    **BEFORE you run any probe on this laptop, read
 >    `docs/MACHINE_LIMITS.md`.** Two probes died on 2026-11-30 because they
 >    ran at the same time: one 8-sequence forward+backward costs **18.0 GB of

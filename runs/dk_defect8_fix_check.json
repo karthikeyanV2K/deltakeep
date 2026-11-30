@@ -1,0 +1,13 @@
+{
+  "checkpoint": "step_1000.pt",
+  "lr": 3e-05,
+  "v5_delta_fixed": -0.03876972198486328,
+  "e8a_delta": -0.03876972198486328,
+  "abs_diff": 0.0,
+  "tolerance": 0.01,
+  "reproduces": true,
+  "grad_norm_preclip": 5.36253023147583,
+  "saved_state_fingerprint_before": 214.4550018310547,
+  "saved_state_fingerprint_after": 214.4550018310547,
+  "saved_state_untouched": true
+}

@@ -1,0 +1,23 @@
+{
+  "checkpoint": "step_1000.pt",
+  "extra_keys": [
+    "blocks.0.mix.gamma",
+    "blocks.1.mix.gamma",
+    "blocks.3.mix.gamma",
+    "blocks.5.mix.gamma",
+    "blocks.6.mix.gamma",
+    "blocks.8.mix.gamma",
+    "blocks.10.mix.gamma",
+    "head.weight"
+  ],
+  "mismatched_extra_keys": [
+    "head.weight"
+  ],
+  "model_max_param_diff": 0.0,
+  "eval_raw": 7.525321006774902,
+  "eval_tie": 7.525321006774902,
+  "grad_norm_drift2_path": 5.36253023147583,
+  "grad_norm_nextstep_path": 5.36253023147583,
+  "delta_drift2_path": -0.03876972198486328,
+  "delta_nextstep_path": -0.07128477096557617
+}

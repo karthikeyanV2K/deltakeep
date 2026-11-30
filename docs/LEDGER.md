@@ -88,6 +88,8 @@ A verdict may not be silently dropped — it gets marked REFUTED with the number
 | **A 0-byte log is a crash symptom, not "no output"** | Python block-buffers stdout when redirected; a crashed probe left an empty log. Run probes with `python -u` |
 | **A probe must not be able to erase an hour of work by being interrupted** | the next-step probe now writes its artefact **after every checkpoint** |
 | **An artefact must not lose information when it is re-run — merge, do not overwrite** | the cost benchmark's `--only-b1` run had replaced the B=8 measurement it was meant to complement; it now merges, and keeps a history of every commit reading |
+| **A defect shared by two probes cannot be found by either probe's own arithmetic** | Defect 8 — `Optimizer.load_state_dict` ALIASES the saved state tensors and `opt.step()` mutates them **in place**, so every arm that loaded the same checkpoint's optimiser state advanced a **shared** momentum. Every check inside each probe agreed with itself; only the **cross-artefact gate** saw it (`docs/PRETRAIN_DIVERGENCE.md` §3.6) |
+| **A control that fires is worth more than a run that passes** | the next-step probe's V6 gate failed at all three checkpoints and cost an hour of CPU — and it was **free**, because the gate was registered in advance. Had the two probes agreed, the same defect would have shipped into a published number |
 
 ---
 
@@ -263,7 +265,7 @@ none raised an exception, and the last was found by the record's own
 verifier. **"The corrected probe" is not a state a project reaches once.**
 Full statement: `docs/PRETRAIN_DIVERGENCE.md` §3.5 and §6.1 rules 14–26.
 
-### F5. The trainer's exact next step — **REGISTERED, result pending**
+### F5. The trainer's exact next step — **REGISTERED, first run FAILED its own gate**
 
 The contradiction in F1 — *the trajectory rises, yet every step lowers the
 loss* — is resolved by **reconstruction**, not by argument. The trainer's
@@ -289,5 +291,38 @@ reproduce the *other* probe's census arm — if it cannot, nothing the probe
 says may be believed). Plus the `lr = 0` control, which must move
 **exactly** nothing.
 
-**Result: pending.** The verdict, when it lands, is rendered from
-`runs/dk_nextstep.json` into `docs/PRETRAIN_DIVERGENCE.md` §3.6 — not typed.
+**THE FIRST RUN FAILED V6 at all three checkpoints** — and that failure is
+the most instructive result in the project. It was **Defect 8**: PyTorch's
+`Optimizer.load_state_dict` keeps the saved state **tensors** by reference
+when no dtype/device conversion is needed, and `opt.step()` updates
+`exp_avg`/`exp_avg_sq` **in place**. So every arm that loaded the same
+checkpoint's optimiser state advanced a **shared** momentum, and the
+momentum-zeroed arm **zeroed the shared `exp_avg`**, destroying the
+checkpoint's momentum for the arm after it. The census arm therefore ran on
+a doubly-mutated momentum and produced about **twice** the step it was
+supposed to reproduce.
+
+The same defect was in the **other** probe (its E8c inherited E8a's
+advanced `exp_avg_sq`; E8a itself was clean, which is why it reproduced the
+census to four decimals). A second defect in the same probe (**Defect 9**):
+the census's gradient was computed on the model the previous arm had left
+behind.
+
+**The fix** is `copy.deepcopy` the saved state before every load, in both
+probes. **The cheap test that proved it** — one arm, one checkpoint, about
+a minute (`runs/_diag_dk_v5_repro_check.py`): the corrected V5's delta is
+**−0.038770** against the reference's **−0.038770**, a difference of
+**0.000000**, and the checkpoint's saved state is **unchanged**.
+
+The failed artefact is **preserved as evidence**, not deleted:
+`runs/dk_nextstep_v1_defect8.json` and `runs/_nextstep_v1_defect8.log`.
+
+> **A defect shared by two probes cannot be found by either probe's own
+> arithmetic.** Every check inside the next-step probe agreed with itself.
+> Only the check that compared it with an **independent** measurement could
+> see that both were wrong in the same way — and a control that fires is
+> worth more than a run that passes.
+
+**Result: pending the corrected re-run.** The verdict, when it lands, is
+rendered from `runs/dk_nextstep.json` into `docs/PRETRAIN_DIVERGENCE.md`
+§3.6 — not typed.

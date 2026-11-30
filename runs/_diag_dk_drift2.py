@@ -1113,12 +1113,32 @@ def main() -> int:
         base_c = base_by_ckpt[name]
 
         def fresh_opt() -> tuple:
-            """A real AdamW with the checkpoint's own optimizer state."""
+            """A real AdamW with the checkpoint's own optimizer state.
+
+            DEFECT 8 FIX (2026-11-30): `Optimizer.load_state_dict` keeps the
+            saved state TENSORS as they are when no dtype/device conversion
+            is needed, and `opt.step()` updates exp_avg / exp_avg_sq IN
+            PLACE. Two arms loading the same saved state therefore shared a
+            momentum, and E8c inherited E8a's advanced exp_avg_sq.
+
+            This was FOUND by the other probe's V6 cross-artefact gate: that
+            probe's V5 arm had to reproduce this probe's E8a, and it could
+            not, because both probes were aliasing the saved state. The
+            evidence is in `runs/_diag_dk_optstate_alias.py`:
+            `o1.exp_avg IS the saved tensor: True`,
+            `o2.exp_avg IS o1.exp_avg: True`, and after ONE step the saved
+            exp_avg had changed by 1.58e-03 (with `copy.deepcopy` it
+            changed by 0.00e+00).
+
+            E8a is UNAFFECTED by this - it is the first step in this
+            process, which is why it reproduced the earlier census to four
+            decimals.
+            """
             n2 = build_net()
             o2 = torch.optim.AdamW(n2.parameters(), lr=lr, betas=BETAS,
                                     weight_decay=WD)
             n2.load_state_dict(blob["model"])
-            o2.load_state_dict(blob["opt"])
+            o2.load_state_dict(copy.deepcopy(blob["opt"]))
             for g in o2.param_groups:
                 g["lr"] = lr
             return n2, o2

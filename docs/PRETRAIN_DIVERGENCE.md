@@ -1024,6 +1024,10 @@ pair a *test* rather than a comparison.
   batch from the one it is supposed to reproduce, and the sentence "V2 and
   V5 differ in exactly one thing" would have been **false**. The constant
   now matches the comment, and V6 would have caught it anyway.
+- **Defect 8 and Defect 9 (found by the V6 gate, on the first full run)** —
+  the saved optimiser state was **aliased** rather than copied, and one
+  gradient was computed on the model a previous arm had left behind. Both
+  are written up in full below. The gate fired; that is what it is for.
 
 ### The interpretation rules, REGISTERED BEFORE THE ARMS RAN
 
@@ -1044,6 +1048,157 @@ artefact rather than typed into the text.
 <!-- NEXTSTEP-VERDICT:BEGIN -->
 *The next-step probe has not produced its artefact yet; this region is filled in from `runs/dk_nextstep.json` when it lands.*
 <!-- NEXTSTEP-VERDICT:END -->
+
+### What each case means for the paradox
+
+The paradox is that the trajectory's loss **rises** while a single step
+**lowers** it. Note carefully: the paradox is not *resolved* by showing
+that a step lowers the loss. It is **sharpened**, because the two facts
+cannot be added:
+
+> A local improvement measured at one point on a path does **not** sum over
+> the path. §3.5 measured that the surface along the drift is **curved**,
+> not flat, and that the optimiser's update points **along the drift**
+> (cosine rising across the checkpoints) while the current gradient is
+> **orthogonal** to it (cosine ≈ 0). So the "downhill" direction *rotates*
+> as the trajectory advances, and the momentum carries the **stale**
+> direction forward.
+
+That is why the two facts cannot be reconciled by adding them up, and why
+the per-step benefit measured at checkpoint S is a **local** quantity whose
+benefit must decay as the path advances.
+
+- **Case A** therefore does not say "the rise is a sum of downhill steps".
+  It says: **the data is exonerated**, every individual step is locally
+  downhill, and the rise is an **accumulation** effect on a curved
+  surface — with the momentum carrying the stale direction. The arms that
+  discriminate this are **V4** (momentum wiped) and §3.5's E7/E8.
+- **Case B** would say the opposite: the trainer's own batches are harmful
+  and the data policy is implicated. It is the only case in which the
+  *data* is the answer, and the corpus's independent verification (40 leak
+  probes, 12/12 shards byte-identical) makes it the least likely of the
+  three.
+- **Case C** would say the step is neutral on the held-out loss, which
+  would move the explanation away from the optimiser's immediate effect
+  entirely — towards what accumulates *inside* the model (the retention
+  write/decay gate imbalance of §3.4).
+- **Case D** would mean the arms disagree, and **no mechanism would be
+  claimed**.
+
+The probe does not distinguish between these mechanisms on its own — it
+distinguishes between the four *outcomes*, and the interpretation table
+above was fixed before the arms ran.
+
+### DEFECT 8 and DEFECT 9 — the next-step probe's FIRST run failed its own gate
+
+**This is the most instructive failure in the project, because it was caught
+by a control rather than by an argument, and because the defect was in the
+measurement rather than in the model.**
+
+The next-step probe's first full run finished cleanly: every arm computed,
+no exception, and the artefact written. And its **V6 cross-artefact gate
+FAILED at all three checkpoints** — the arm that was supposed to reproduce
+the other probe's census arm did not:
+
+| checkpoint | V5's delta | the other probe's E8a | difference |
+|---|---|---|---|
+| step 1000 | −0.079244 | −0.038770 | 0.040474 |
+| step 1250 | −0.101293 | −0.052722 | 0.048570 |
+| step 1500 | −0.115752 | −0.063224 | 0.052528 |
+
+The discrepancy was **consistent and about 2×**, which is the signature of a
+systematic error rather than noise.
+
+#### What the diagnosis found
+
+The two probes were run **in the same process, against the same checkpoint,
+with the same batch**, and the comparison was taken apart step by step
+(`runs/_diag_dk_v6_gap.py`):
+
+| quantity | drift2's path | the next-step probe's path | verdict |
+|---|---|---|---|
+| the two model loadings | — | max parameter difference **0.000e+00** | identical |
+| the held-out loss before the step | 7.5253210067749023 | 7.5253210067749023 | identical |
+| the gradient norm, before clipping | **5.3625302315** | **5.3625302315** | identical |
+| the delta after the step | **−0.038770** | **−0.071285** | **DIFFERENT** |
+
+The model was the same, the batch was the same, the gradient was the same —
+and the step was different. That leaves exactly one suspect: the
+**optimiser state**.
+
+#### DEFECT 8 — the saved optimiser state is ALIASED, not copied
+
+> `Optimizer.load_state_dict` keeps the saved state **tensors** as they are
+> when no dtype or device conversion is needed, and `opt.step()` updates
+> `exp_avg` and `exp_avg_sq` **in place**.
+
+Measured (`runs/_diag_dk_optstate_alias.py`):
+
+```
+o1's exp_avg IS the saved tensor : True
+o2's exp_avg IS o1's exp_avg     : True
+the saved exp_avg changed after ONE opt.step()?   True   (1.58e-03)
+the saved exp_avg changed with copy.deepcopy?    False  (0.00e+00)
+```
+
+So **every arm that loaded the same checkpoint's optimiser state advanced a
+shared momentum**, and the arms stopped being independent. Worse, the
+momentum-zeroed arm **zeroed the shared `exp_avg`** — destroying the
+checkpoint's momentum for the arm that came after it.
+
+In the next-step probe that meant:
+
+| arm | state it actually used |
+|---|---|
+| V2 the trainer's step | **clean** — the first arm to load the state in that process |
+| V3 the `lr = 0` control | the state V2 had already advanced (no parameter change, so its 0.0000 still holds) |
+| V4 momentum wiped | V2's advanced state, and it **zeroed the shared `exp_avg`** |
+| V5 the census's arm | V2's advanced state **with the momentum zeroed by V4** — about twice the step it was supposed to reproduce |
+
+The same defect was in the **other** probe: its E8c arm inherited E8a's
+advanced `exp_avg_sq`. E8a itself was unaffected — it is the first step in
+that process, which is exactly why it reproduced the earlier census to four
+decimals, and that reproduction is the independent confirmation that E8a is
+the correct value.
+
+#### DEFECT 9 — a gradient computed on the model the previous arm left behind
+
+In the same probe, the census's gradient was computed **after** the
+momentum-zeroed arm had stepped the model, so it was the gradient at the
+*stepped* weights rather than at the checkpoint's. Fixed by reloading the
+base state before every gradient.
+
+#### The fix, and the cheap test that proved it
+
+Both probes now `copy.deepcopy` the saved optimiser state before loading
+it. The cheap test — **one arm, one checkpoint, about a minute** — is
+`runs/_diag_dk_v5_repro_check.py`:
+
+| quantity | value |
+|---|---|
+| the corrected V5's delta | **−0.038770** |
+| the other probe's E8a | **−0.038770** |
+| the difference | **0.000000** (tolerance 0.01) |
+| the checkpoint's saved state after the arm | **unchanged** (fingerprint identical) |
+
+#### The lesson, and it is the transferable one
+
+> **A defect shared by two probes cannot be found by either probe's own
+> arithmetic.** Every check *inside* the next-step probe agreed with itself:
+> the replay reproduced the checkpoint's loss, the control moved exactly
+> nothing, the arms were internally consistent. Only the check that compared
+> the probe with an **independent** measurement could see that both were
+> wrong in the same way.
+>
+> And the corollary: **a control that fires is worth more than a run that
+> passes.** This failure cost about an hour of CPU and it was *free*,
+> because the gate had been registered in advance and it fired. Had the two
+> probes agreed, the same defect would have gone unnoticed — and it would
+> have been shipped into a published number.
+
+The artefact of the failed run is **preserved**, not deleted:
+`runs/dk_nextstep_v1_defect8.json` (with its STATUS and DEFECT block) and
+`runs/_nextstep_v1_defect8.log`.
 
 ---
 
@@ -1440,3 +1595,33 @@ Two of the three amendments above also have to be recorded honestly:
     failure (`--self-test`). *A family member (or a successor picking this
     up cold) must be able to check the record with one command, and must
     not have to guess which of the sixty scripts to run.*
+27. **A defect shared by two probes cannot be found by either probe's own
+    arithmetic.** Defect 8 — `Optimizer.load_state_dict` keeps the saved
+    state **tensors** by reference when no dtype/device conversion is
+    needed, and `opt.step()` updates `exp_avg`/`exp_avg_sq` **in place** —
+    was present in *both* probes. Every check inside each probe agreed with
+    itself: the replay reproduced the checkpoint's loss, the control moved
+    exactly nothing, the arms were internally consistent. Only the check
+    that compared the probe against an **independent** measurement could
+    see that both were wrong in the same way. *An internal consistency check
+    is not a correctness check.*
+28. **A control that fires is worth more than a run that passes.** The V6
+    gate failed at all three checkpoints and cost about an hour of CPU — and
+    it was **free**, because the gate was registered in advance and it was
+    allowed to say no. Had the two probes agreed, the same defect would have
+    shipped into a published number. *Register the gate before the
+    experiment, and let it say no.*
+29. **Copy a saved state before you load it into something that will mutate
+    it.** `copy.deepcopy` the checkpoint's optimiser state before every
+    `load_state_dict`. The saved state is not a constant: loading it twice
+    and stepping twice gives two different optimisers, and the second one
+    starts from the first one's momentum.
+30. **A gradient must be computed at the state it claims to describe.** The
+    census's gradient was computed after another arm had stepped the model,
+    so it was the gradient at the *stepped* weights. Reload the base state
+    before every gradient, and be suspicious of any probe whose arms run in
+    sequence and share a model object.
+31. **Preserve the artefact of a failed run.** `runs/dk_nextstep_v1_defect8.json`
+    and `runs/_nextstep_v1_defect8.log` are the evidence for Defect 8 and
+    Defect 9, and the record of a gate that fired. *A failed run that is
+    deleted teaches nothing and can be repeated by the next person.*

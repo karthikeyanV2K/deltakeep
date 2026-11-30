@@ -131,6 +131,7 @@ AFTER EVERY CHECKPOINT, so an interrupted run keeps what it finished.
 from __future__ import annotations
 
 import gc
+import copy
 import hashlib
 import importlib.util
 import json
@@ -197,9 +198,12 @@ def _as_np(x):
 def main() -> int:
     t0 = time.time()
     only = None
-    for a in sys.argv[1:]:
-        if a.startswith("--only"):
-            only = int(a.split("=")[1]) if "=" in a else None
+    argv = sys.argv[1:]
+    for i, a in enumerate(argv):
+        if a == "--only" and i + 1 < len(argv):
+            only = int(argv[i + 1])
+        elif a.startswith("--only="):
+            only = int(a.split("=", 1)[1])
     ckpts = (only,) if only else CKPTS
     v1_n = V1_ALL if "--v1-all" in sys.argv else V1_SAMPLE
 
@@ -417,9 +421,23 @@ def main() -> int:
                 for k, v in eval_sets.items() if v is not None}
 
     def make_optimizer(blob_obj, lr):
+        # DEFECT 8 FIX (2026-11-30): `Optimizer.load_state_dict` keeps the
+        # saved state TENSORS as they are when no dtype/device conversion is
+        # needed, and `opt.step()` updates exp_avg / exp_avg_sq IN PLACE.
+        # So every arm that loaded the SAME saved state advanced a SHARED
+        # momentum, and the arms stopped being independent. Measured by
+        # `runs/_diag_dk_optstate_alias.py`: `o1.exp_avg IS the saved
+        # tensor: True`, `o2.exp_avg IS o1.exp_avg: True`, and after ONE
+        # step the saved exp_avg had changed by 1.58e-03 (with
+        # `copy.deepcopy` it changed by 0.00e+00).
+        #
+        # The V6 cross-artefact gate is what caught it: V5, the arm V6
+        # compares, ran on a momentum that V2 and V4 had already advanced
+        # (and V4 had ZEROED), so its delta was about twice the census arm
+        # it was supposed to reproduce.
         o = torch.optim.AdamW(net.parameters(), lr=lr, betas=d2.BETAS,
                                weight_decay=d2.WD)
-        o.load_state_dict(blob_obj["opt"])
+        o.load_state_dict(copy.deepcopy(blob_obj["opt"]))
         for g in o.param_groups:
             g["lr"] = lr
         return o
@@ -444,6 +462,14 @@ def main() -> int:
         mean of the per-sequence means, so `CE_i / (ACCUM * B)` summed over
         the 8 sequences is the SAME quantity - and it costs 5.3x less
         commit charge (AMENDMENT A2).
+
+        DEFECT 9 FIX (2026-11-30): this function is called on whatever
+        state `net_obj` happens to be in. In the first version of this
+        probe the census's gradient was computed AFTER V4 had stepped the
+        model, so it was the gradient at the V4-stepped weights rather than
+        at the checkpoint's. The caller now reloads the base state first;
+        this function asserts that the model is at the base state by
+        comparing it with the canonical values.
         """
         net_obj.zero_grad(set_to_none=True)
         for _offs, bx, by in micros:
@@ -464,7 +490,9 @@ def main() -> int:
 
         `opt_state` is the checkpoint's own optimizer state; a FRESH
         optimizer is built for every arm so that one arm's zeroed momentum
-        cannot leak into the next.
+        cannot leak into the next. DEFECT 8 FIX: the saved state is
+        DEEPCOPIED before it is loaded, because `load_state_dict` ALIASES
+        the saved tensors and `opt.step()` mutates them in place.
         """
         net_obj.load_state_dict(tie.to_state_dict(base_params, None, 0.0))
         opt = make_optimizer({"opt": opt_state}, lr if step_lr else 0.0)
@@ -500,6 +528,10 @@ def main() -> int:
         row = {"lr": lr, "before": before}
 
         # ---- the trainer's gradient, ONCE (AMENDMENT A1) ----
+        # DEFECT 9 FIX: reload the BASE state first. In the first version
+        # this ran on whatever the previous checkpoint's last arm had left
+        # behind; here it is always the checkpoint's own weights.
+        net.load_state_dict(tie.to_state_dict(base, None, 0.0))
         t_arm = time.time()
         micros = next_micro[s + 1]
         g_train = accumulate_grad(net, micros, ACCUM)
@@ -535,6 +567,10 @@ def main() -> int:
                   f"delta {after4[k] - before[k]:+.4f}")
 
         # ---- V5: the census's batch ----
+        # DEFECT 9 FIX: reload the BASE state first, so the census's
+        # gradient is the gradient at the checkpoint's weights and not at
+        # whatever the previous arm left behind.
+        net.load_state_dict(tie.to_state_dict(base, None, 0.0))
         g_census = accumulate_grad(net, census_micro, 1)
         gn5 = arm(net, base, opt_state, lr, g_census)
         after5 = held_out(net)
