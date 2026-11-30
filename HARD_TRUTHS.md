@@ -86,8 +86,7 @@ BREAK: (a) ISOLATE IT FIRST - **ten** candidate causes have been ruled out
           size, a single destructive step, the retention state, the "flat
           direction" hypothesis, the noise-dominated-gradient hypothesis, the
           "replayed batch" explanation, and — since 2026-11-30 — **the data
-          policy itself**). The live leads are the **MLP's parameter drift**
-          creating a curved valley and the **retention write/decay gate
+          policy itself**). The live lead is the **retention write/decay gate
           imbalance**, coupled by the **momentum-versus-gradient direction
           gap**.
        (b) THEN RE-RUN. Every diagnostic is **zero-GPU and read-only**, and
@@ -121,6 +120,37 @@ VERDICT: **open, and honestly so.** Do not launch another pretraining arm
 > current gradient does not endorse, and that carry-over is what turns a
 > locally-good step into a globally-rising trajectory.
 >
+>> ### AND THE CARRIER (2026-11-30, the carrier probe — `DIFFUSE`)
+>>
+>> §3.5 measured where the parameters *move* (the **MLP**, 96.5%). It had
+>> never measured which parameters' **momentum** points uphill — which is
+>> the thing that actually moves the model. The carrier probe does that, by
+>> decomposing the checkpoint's **own** stored optimiser state into
+>> disjoint per-group displacements at the **real one-step scale**.
+>>
+>> **`retention` leads at every checkpoint** — **43.1% / 48.4% / 60.6%**
+>> of the momentum's uphill effect — and its absolute contribution
+>> **grows** (+0.006106 → +0.010513 → +0.010900). The **total** uphill
+>> effect is +0.014155 / +0.021737 / +0.017999. The registered 60%
+>> threshold is met at only **one** of three checkpoints, so the
+>> classification is **`DIFFUSE`** (the effect is spread; there is no
+>> single carrier). All four gates PASS at all three checkpoints,
+>> including the **cross-artefact gate** (|diff| **0.000000** against the
+>> other probe's census arm). **0 GPU-hours.**
+>>
+>> The two decompositions disagree — and that is **a finding, not a
+>> contradiction**: they are different measurements (the full 250-step
+>> chord on the mix-weighted loss vs one step's momentum on fineweb-EVAL;
+>> a counterfactual that does not sum to 100% vs a partition). The
+>> parameters can carry most of the beneficial, gradient-driven movement
+>> while a different group's *momentum* carries the part that points
+>> uphill. **The momentum decomposition is the one that speaks to the
+>> divergence.**
+>>
+>> **What is still NOT known:** *why* the retention group's momentum points
+>> uphill. The retention write/decay gate imbalance (§3.4) is now the
+>> leading candidate, but it is **not established**.
+>>
 >> ### AND THE FAILURE THAT TAUGHT THE MOST
 >>
 > The probe's **first** full run FAILED its own cross-artefact gate at all
@@ -186,18 +216,23 @@ PROVEN:     O(1) parity exact (state diff 0); chain hardened (loud failures);
             part of its cost; the **data policy is EXONERATED** as the cause
             of the pretrain divergence (Case A: the trainer's own exact next
             step is downhill at every checkpoint, replayed from the published
-            shards, 0 GPU-hours).
+            shards, 0 GPU-hours); the **carrier of the uphill momentum is
+            measured** — `retention` leads at every checkpoint (43.1% / 48.4%
+            / 60.6% of the momentum's uphill effect), with all four gates
+            passing at all three checkpoints including the cross-artefact
+            gate (0 GPU-hours).
 OPEN:       **why the 94.9M pretrain diverges (STONE 8).** Everything else
             that is missing is missing for a *known* reason.
 
 ## ORDER OF ATTACK (cheapest life first)
 0. FIRST:     isolate the pretrain divergence (STONE 8) - zero GPU, and no
                further pretraining arm may be launched until it is known.
-               The current probe is `runs/_diag_dk_nextstep.py`: it
-               reconstructs the trainer's **exact** next optimiser step and
-               measures the held-out loss before and after. Its
-               interpretation was **registered before the arms ran**
-               (`docs/PRETRAIN_DIVERGENCE.md` §3.6, cases A–D).
+               The **carrier** is now measured: `runs/_diag_dk_carrier.py`
+               decomposes the checkpoint's own stored momentum into
+               disjoint per-group displacements at the real one-step scale.
+               `retention` leads at every checkpoint. What is still open is
+               *why* that momentum points uphill — the leading candidate is
+               the **retention write/decay gate imbalance** (§3.4).
                `python runs\verify_all.py` checks the whole record.
                **One heavy probe at a time** (STONE 9).
 1. TODAY:      Ollama/Qwen3-4B on the 3050 (feel the life) + Phase 0 chain rebuild

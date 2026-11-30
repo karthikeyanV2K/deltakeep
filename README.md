@@ -155,6 +155,24 @@ text → ByteLevel BPE 32k (u16) → embed 768 (tied head)
   one-minute regression gate (`runs/_diag_dk_v5_repro_check.py`) now proves
   the census arm reproduces the reference to **0.000000** nats.
 
+  **AND THE CARRIER: `DIFFUSE`, with `retention` leading at every
+  checkpoint.** §3.5 measured where the parameters *move* (the **MLP**,
+  96.5%), but it never measured which parameters' **momentum** points
+  uphill — and the momentum is what actually moves the model. The carrier
+  probe decomposes the checkpoint's **own** stored optimiser state into
+  disjoint per-group displacements at the **real one-step scale**:
+  `retention` carries **43.1% / 48.4% / 60.6%** of the momentum's uphill
+  effect, and its absolute contribution **grows**. The registered 60%
+  threshold is met at only **one** of three checkpoints, so the
+  classification is `DIFFUSE` — spread, with a clear leader. All four
+  gates pass at all three checkpoints, including the cross-artefact gate
+  (|diff| **0.000000**). **0 GPU-hours.** The two decompositions disagree,
+  and that is a *finding*: they are different measurements (the 250-step
+  chord on the mix-weighted loss vs one step's momentum on fineweb-EVAL),
+  and the momentum one is the one that speaks to the divergence.
+  **What is still open is *why* the retention momentum points uphill** —
+  the leading candidate is the retention write/decay gate imbalance.
+
 ## Layout
 
 ```

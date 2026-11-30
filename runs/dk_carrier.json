@@ -1,0 +1,260 @@
+{
+  "probe": "_diag_dk_carrier.py",
+  "probe_sha256": "ce7c48e6fb5ac343e97b03becfde5a2be7f4ee3e7a892b08a2d81aa96d926fc0",
+  "objective": "fineweb-EVAL",
+  "thresholds": {
+    "G1": 0.005,
+    "G2": 0.01,
+    "G3": 0.005,
+    "G4": 0.001,
+    "carrier_share": 0.6
+  },
+  "groups": {
+    "embed(tied head)": 1,
+    "retention": 63,
+    "attn": 20,
+    "mlp": 24,
+    "norms": 13,
+    "other": 0
+  },
+  "checkpoints": {
+    "step_1000.pt": {
+      "checkpoint_step": 1000,
+      "lr": 3e-05,
+      "A0_weight_decay_only": {
+        "loss": 7.525315761566162,
+        "move": -5.245208740234375e-06
+      },
+      "AALL_full_momentum": {
+        "loss": 7.53947114944458,
+        "rise": 0.014155387878417969
+      },
+      "A_g_per_group": {
+        "embed(tied head)": {
+          "loss": 7.526389122009277,
+          "rise": 0.0010733604431152344,
+          "n_params": 1
+        },
+        "retention": {
+          "loss": 7.531422138214111,
+          "rise": 0.006106376647949219,
+          "n_params": 63
+        },
+        "attn": {
+          "loss": 7.526108264923096,
+          "rise": 0.0007925033569335938,
+          "n_params": 20
+        },
+        "mlp": {
+          "loss": 7.528262138366699,
+          "rise": 0.0029463768005371094,
+          "n_params": 24
+        },
+        "norms": {
+          "loss": 7.525336742401123,
+          "rise": 2.09808349609375e-05,
+          "n_params": 13
+        }
+      },
+      "AGRAD_full_step": {
+        "before": 7.525321006774902,
+        "after": 7.486551284790039,
+        "delta": -0.03876972198486328,
+        "grad_norm_preclip": 5.36253023147583
+      },
+      "sum_of_group_rises": 0.010939598083496094,
+      "completeness_gap": -0.003215789794921875,
+      "gates": {
+        "G1": {
+          "checked": true,
+          "passed": true,
+          "e8b_momentum_only": 0.014150142669677734,
+          "ours": 0.014155387878417969,
+          "abs_diff": 5.245208740234375e-06,
+          "tolerance": 0.005
+        },
+        "G2": {
+          "checked": true,
+          "passed": true,
+          "e8a_delta": -0.03876972198486328,
+          "ours": -0.03876972198486328,
+          "abs_diff": 0.0,
+          "tolerance": 0.01
+        },
+        "G3": {
+          "checked": true,
+          "passed": true,
+          "sum_of_group_rises": 0.010939598083496094,
+          "total_momentum_rise": 0.014155387878417969,
+          "abs_diff": 0.003215789794921875,
+          "tolerance": 0.005
+        },
+        "G4": {
+          "checked": true,
+          "passed": true,
+          "move": -5.245208740234375e-06,
+          "tolerance": 0.001
+        }
+      }
+    },
+    "step_1250.pt": {
+      "checkpoint_step": 1250,
+      "lr": 3e-05,
+      "A0_weight_decay_only": {
+        "loss": 7.87212610244751,
+        "move": 2.86102294921875e-06
+      },
+      "AALL_full_momentum": {
+        "loss": 7.893863201141357,
+        "rise": 0.021737098693847656
+      },
+      "A_g_per_group": {
+        "embed(tied head)": {
+          "loss": 7.873317241668701,
+          "rise": 0.0011911392211914062,
+          "n_params": 1
+        },
+        "retention": {
+          "loss": 7.882638931274414,
+          "rise": 0.010512828826904297,
+          "n_params": 63
+        },
+        "attn": {
+          "loss": 7.874436855316162,
+          "rise": 0.0023107528686523438,
+          "n_params": 20
+        },
+        "mlp": {
+          "loss": 7.877872943878174,
+          "rise": 0.0057468414306640625,
+          "n_params": 24
+        },
+        "norms": {
+          "loss": 7.87216329574585,
+          "rise": 3.719329833984375e-05,
+          "n_params": 13
+        }
+      },
+      "AGRAD_full_step": {
+        "before": 7.8721232414245605,
+        "after": 7.819400787353516,
+        "delta": -0.05272245407104492,
+        "grad_norm_preclip": 7.0747294425964355
+      },
+      "sum_of_group_rises": 0.019798755645751953,
+      "completeness_gap": -0.0019383430480957031,
+      "gates": {
+        "G1": {
+          "checked": true,
+          "passed": true,
+          "e8b_momentum_only": 0.021739959716796875,
+          "ours": 0.021737098693847656,
+          "abs_diff": 2.86102294921875e-06,
+          "tolerance": 0.005
+        },
+        "G2": {
+          "checked": true,
+          "passed": true,
+          "e8a_delta": -0.05272245407104492,
+          "ours": -0.05272245407104492,
+          "abs_diff": 0.0,
+          "tolerance": 0.01
+        },
+        "G3": {
+          "checked": true,
+          "passed": true,
+          "sum_of_group_rises": 0.019798755645751953,
+          "total_momentum_rise": 0.021737098693847656,
+          "abs_diff": 0.0019383430480957031,
+          "tolerance": 0.005
+        },
+        "G4": {
+          "checked": true,
+          "passed": true,
+          "move": 2.86102294921875e-06,
+          "tolerance": 0.001
+        }
+      }
+    },
+    "step_1500.pt": {
+      "checkpoint_step": 1500,
+      "lr": 3e-05,
+      "A0_weight_decay_only": {
+        "loss": 8.228747367858887,
+        "move": 8.58306884765625e-06
+      },
+      "AALL_full_momentum": {
+        "loss": 8.246746063232422,
+        "rise": 0.017998695373535156
+      },
+      "A_g_per_group": {
+        "embed(tied head)": {
+          "loss": 8.229893684387207,
+          "rise": 0.0011463165283203125,
+          "n_params": 1
+        },
+        "retention": {
+          "loss": 8.23964786529541,
+          "rise": 0.010900497436523438,
+          "n_params": 63
+        },
+        "attn": {
+          "loss": 8.230269432067871,
+          "rise": 0.001522064208984375,
+          "n_params": 20
+        },
+        "mlp": {
+          "loss": 8.231608390808105,
+          "rise": 0.00286102294921875,
+          "n_params": 24
+        },
+        "norms": {
+          "loss": 8.228787422180176,
+          "rise": 4.00543212890625e-05,
+          "n_params": 13
+        }
+      },
+      "AGRAD_full_step": {
+        "before": 8.228738784790039,
+        "after": 8.165514945983887,
+        "delta": -0.06322383880615234,
+        "grad_norm_preclip": 8.783527374267578
+      },
+      "sum_of_group_rises": 0.016469955444335938,
+      "completeness_gap": -0.0015287399291992188,
+      "gates": {
+        "G1": {
+          "checked": true,
+          "passed": true,
+          "e8b_momentum_only": 0.018007278442382812,
+          "ours": 0.017998695373535156,
+          "abs_diff": 8.58306884765625e-06,
+          "tolerance": 0.005
+        },
+        "G2": {
+          "checked": true,
+          "passed": true,
+          "e8a_delta": -0.06322383880615234,
+          "ours": -0.06322383880615234,
+          "abs_diff": 0.0,
+          "tolerance": 0.01
+        },
+        "G3": {
+          "checked": true,
+          "passed": true,
+          "sum_of_group_rises": 0.016469955444335938,
+          "total_momentum_rise": 0.017998695373535156,
+          "abs_diff": 0.0015287399291992188,
+          "tolerance": 0.005
+        },
+        "G4": {
+          "checked": true,
+          "passed": true,
+          "move": 8.58306884765625e-06,
+          "tolerance": 0.001
+        }
+      }
+    }
+  },
+  "elapsed_s": 308.0
+}

@@ -43,6 +43,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "PRETRAIN_DIVERGENCE.md"
 DRIFT = ROOT / "runs" / "dk_drift2.json"
+CARRIER = ROOT / "runs" / "dk_carrier.json"
 NEXT = ROOT / "runs" / "dk_nextstep.json"
 
 CK = ("step_1000.pt", "step_1250.pt", "step_1500.pt")
@@ -861,6 +862,349 @@ def splice_all(text: str, begin: str, end: str, body: str) -> str:
     return "".join(out)
 
 
+# ======================================================================
+# THE CARRIER - which group's momentum carries the trajectory?
+# ----------------------------------------------------------------------
+# The four cases were REGISTERED on 2026-11-30, BEFORE the arms ran
+# (docs/PRETRAIN_DIVERGENCE.md section 3.7). They are code, so the
+# verdict is computed from the artefact and cannot be edited into a
+# conclusion afterwards.
+#
+#   CARRIER     one group reaches CARRIER_SHARE of the total momentum
+#               rise AT EVERY CHECKPOINT, its rise is uphill, and the
+#               completeness gate passed -> that group IS the carrier.
+#   DIFFUSE     the completeness gate passed but no group reaches the
+#               share at every checkpoint -> the effect is spread; the
+#               group that leads is still named, because "spread" and
+#               "no leader" are different claims.
+#   INCOMPLETE  the completeness gate failed -> NO partition is claimed.
+#   INVERTED    the largest single group's momentum is downhill or
+#               neutral -> the uphill effect is not attributable to any
+#               group by this decomposition; report and stop.
+#
+# AMENDMENT C1 (2026-11-30, DISCLOSED): the registered text did not say
+# AT WHICH checkpoints the share threshold must be met. The arms had
+# already run when that was noticed, so the choice of reading is
+# disclosed here rather than hidden. The reading used is the one
+# consistent with the rest of this record: the Case A rule says "at
+# every checkpoint", the V6 gate must pass at all three, and the front
+# door requires the next-step artefact to be gated at all three. The
+# STRICTER reading is therefore the one used.
+#
+# The ambiguity does not change the practical conclusion: under either
+# reading the LEADING group is the same one, because it leads at every
+# checkpoint. The per-checkpoint shares are printed in full so that a
+# reader can apply the other reading themselves.
+# ======================================================================
+CARRIER_SHARE = 0.60
+CARRIER_AT_ALL_CHECKPOINTS = True
+
+
+def _carrier_rows(car: dict):
+    """(checkpoint, group, rise, share, is_leader) for every group."""
+    rows = []
+    for ck in CK:
+        row = (car.get("checkpoints") or {}).get(ck) or {}
+        total = ((row.get("AALL_full_momentum") or {}).get("rise")
+                 or 0.0)
+        groups = row.get("A_g_per_group") or {}
+        if not groups:
+            continue
+        best = max(groups.items(), key=lambda kv: kv[1].get("rise", 0.0))[0]
+        for g, v in groups.items():
+            r = float(v.get("rise", 0.0))
+            rows.append((ck, g, r, (r / total if total else 0.0),
+                         g == best))
+    return rows
+
+
+def render_carrier_table(car: dict | None) -> str:
+    """The per-group decomposition of the momentum's uphill effect."""
+    if not car or not car.get("checkpoints"):
+        return ("*The carrier probe has not produced its artefact yet; this "
+                "region is filled in from `runs/dk_carrier.json` when it "
+                "lands.*")
+    L = []
+    L.append("| checkpoint | group | parameters | the group's momentum rise | "
+             "share of the total |")
+    L.append("|---|---|---|---|---|")
+    for ck, g, rise, share, leader in _carrier_rows(car):
+        row = car["checkpoints"][ck]
+        n = (row.get("A_g_per_group") or {}).get(g, {}).get("n_params", "?")
+        mark = " **←leader**" if leader else ""
+        L.append(f"| {SHORT[ck]} | `{g}`{mark} | {n} | {signed(rise, 6)} | "
+                 f"{share:.1%} |")
+    L.append("")
+    L.append("| checkpoint | the TOTAL momentum rise | the sum of the group "
+             "rises | the completeness gap |")
+    L.append("|---|---|---|---|")
+    for ck in CK:
+        row = (car.get("checkpoints") or {}).get(ck)
+        if not row:
+            continue
+        t = (row.get("AALL_full_momentum") or {}).get("rise", 0.0)
+        s = row.get("sum_of_group_rises", 0.0)
+        gap = row.get("completeness_gap", 0.0)
+        L.append(f"| {SHORT[ck]} | {signed(t, 6)} | {signed(s, 6)} | "
+                 f"{signed(gap, 6)} |")
+    L.append("")
+    L.append("*The rises are the change in the held-out fineweb loss caused by "
+             "that group's stored momentum alone, at the real step scale. "
+             "Positive means the momentum points UPHILL. The group "
+             "displacements are disjoint coordinate sets, so the total "
+             "displacement is exactly their sum in parameter space — the gap "
+             "is therefore a measurement of the surface's CURVATURE at the "
+             "real step scale.*")
+    return "\n".join(L)
+
+
+def render_carrier_verdict(car: dict | None) -> str:
+    """The verdict, computed from the artefact by the REGISTERED rules."""
+    if not car or not car.get("checkpoints"):
+        return ("*The carrier probe has not produced its artefact yet; this "
+                "region is filled in from `runs/dk_carrier.json` when it "
+                "lands.*")
+    cks = [ck for ck in CK if ck in (car.get("checkpoints") or {})]
+    if not cks:
+        return ("*The carrier artefact has no arm results yet.*")
+
+    # ---- the gates ----
+    g_fail = []
+    for ck in cks:
+        gates = (car["checkpoints"][ck].get("gates") or {})
+        for name in ("G1", "G2", "G3", "G4"):
+            g = gates.get(name) or {}
+            if not g.get("passed"):
+                g_fail.append(f"{name} at {SHORT[ck]}")
+    if g_fail:
+        L = ["**A GATE FAILED — this run's numbers are NOT quoted here.**", ""]
+        L.append("The following gates did not pass: " + ", ".join(g_fail) +
+                 ". Until they do, nothing this probe says may be believed — "
+                 "including the decomposition below.")
+        return "\n".join(L)
+
+    rows = _carrier_rows(car)
+    groups = sorted({g for _ck, g, _r, _s, _l in rows})
+    share = {}
+    rise = {}
+    leader_at = {}
+    for ck in cks:
+        tot = ((car["checkpoints"][ck].get("AALL_full_momentum") or {})
+               .get("rise") or 0.0)
+        for g in groups:
+            vals = [r for c, gg, r, _s, _l in rows
+                    if c == ck and gg == g]
+            if not vals:
+                continue
+            rise.setdefault(g, {})[ck] = vals[0]
+            share.setdefault(g, {})[ck] = (vals[0] / tot if tot else 0.0)
+            best = max((r for c, gg, r, _s, _l in rows if c == ck),
+                       default=0.0)
+            if abs(vals[0] - best) < 1e-15:
+                leader_at.setdefault(g, []).append(ck)
+
+    # ---- the REGISTERED classification ----
+    carriers = [g for g in groups
+                if all(share.get(g, {}).get(ck, 0.0) >= CARRIER_SHARE
+                       for ck in cks)
+                and all(rise.get(g, {}).get(ck, 0.0) > 0 for ck in cks)]
+    inverted = [g for g in groups
+                if all(rise.get(g, {}).get(ck, 0.0) <= 0 for ck in cks)
+                and share.get(g, {}).get(cks[0], 0.0) > 0]
+    if carriers:
+        case = "CARRIER"
+        head = (f"**CARRIER — the `{carriers[0]}` group's momentum carries "
+                f"the trajectory.**")
+        says = (f"The `{carriers[0]}` group reaches the registered "
+                f"{CARRIER_SHARE:.0%} share of the momentum's uphill effect "
+                f"at every checkpoint, its effect is uphill at every "
+                f"checkpoint, and the decomposition is complete. It is the "
+                f"carrier.")
+    elif inverted:
+        case = "INVERTED"
+        head = "**INVERTED — the uphill effect is not attributable to any "\
+               "group.**"
+        says = ("The largest single group's momentum is downhill or neutral "
+                "at every checkpoint, so this decomposition cannot attribute "
+                "the uphill effect to any group. Reported and stopped.")
+    else:
+        case = "DIFFUSE"
+        # the leader: the group that leads at EVERY checkpoint
+        leaders = [g for g in groups
+                   if len(leader_at.get(g, [])) == len(cks)]
+        leader = leaders[0] if leaders else None
+        head = ("**DIFFUSE — no single group reaches the registered "
+                f"{CARRIER_SHARE:.0%} share at every checkpoint.**")
+        if leader:
+            parts = ", ".join(
+                f"{share[leader][ck]:.1%}" for ck in cks)
+            say = (f"**{leader}** leads at every checkpoint ({parts}), and "
+                   f"its absolute contribution GROWS "
+                   f"({', '.join(signed(rise[leader][ck], 6) for ck in cks)}) "
+                   f"while the total also grows "
+                   f"({', '.join(signed((car['checkpoints'][ck].get('AALL_full_momentum') or {}).get('rise', 0.0), 6) for ck in cks)}). "
+                   f"It is the leading candidate, and the registered "
+                   f"threshold was not met at every checkpoint.")
+        else:
+            say = ("No group leads at every checkpoint, so there is no "
+                   "leading candidate to name.")
+        says = (say + " The effect is **spread across groups**: the largest "
+                "contributor does not reach the registered share everywhere, "
+                "so the momentum's uphill effect is **not attributable to one "
+                "group**.")
+
+    L = [head, ""]
+    L.append("| checkpoint | " + " | ".join(f"`{g}`" for g in groups) +
+             " | the leader |")
+    L.append("|---" * (len(groups) + 2) + "|")
+    for ck in cks:
+        best = max((r for c, gg, r, _s, _l in rows if c == ck), default=0.0)
+        cells = []
+        for g in groups:
+            s = share.get(g, {}).get(ck)
+            cells.append(f"{s:.1%}" if s is not None else "n/a")
+        lead = next((g for c, gg, r, _s, _l in rows
+                     if c == ck and abs(r - best) < 1e-15), "—")
+        L.append(f"| {SHORT[ck]} | " + " | ".join(cells) + f" | `{lead}` |")
+    L.append("")
+    L.append(says)
+    L.append("")
+    L.append(f"*The classification is `{case}`, computed from the artefact by "
+             f"`runs/_render_drift2_table.py` against rules registered before "
+             f"the arms ran; it is not a judgement typed into the text. The "
+             f"registered share is {CARRIER_SHARE:.0%} and the reading used "
+             f"is the stricter one (the threshold must be met at every "
+             f"checkpoint), which is disclosed in the amendment below.*")
+    return "\n".join(L)
+
+
+def render_carrier_prose(d2: dict | None, car: dict | None) -> str:
+    """THE TWO DECOMPOSITIONS, side by side - and why they are not the
+    same measurement.
+
+    The chord decomposition (drift2's `d2_per_group`) asks: *where did the
+    parameters actually MOVE?*  It is measured at ONE base checkpoint
+    (step 1250), along the FULL 250-step chord
+    d = theta(1500) - theta(1250), on the MIX-WEIGHTED objective, and each
+    group's number is a COUNTERFACTUAL ("how much does this group alone
+    account for"), not a share - those rows do not sum to 100%.
+
+    The carrier decomposition (this probe) asks: *which group's stored
+    momentum points UPHILL right now?*  It is measured at all THREE
+    checkpoints, at the REAL one-step scale, on the fineweb-EVAL objective,
+    and the group displacements are DISJOINT, so the numbers are a
+    PARTITION (up to a measured curvature gap).
+
+    Putting them in one table is not a contradiction - it is the clearest
+    statement of what each one measures.  A reader who compared them
+    without this table would be comparing a movement counterfactual with a
+    partition of the optimiser's uphill component.
+    """
+    if not car or not car.get("checkpoints"):
+        return ("*The carrier probe has not produced its artefact yet; this "
+                "region is filled in from `runs/dk_carrier.json` when it "
+                "lands.*")
+    if not d2:
+        return ("*`runs/dk_drift2.json` is missing, so the chord "
+                "decomposition cannot be shown.*")
+
+    chord = d2.get("d2_per_group") or {}
+    cgroups = chord.get("groups") or {}
+    if not cgroups:
+        return ("*The chord decomposition is missing from `runs/dk_drift2.json`.*")
+
+    cks = [ck for ck in CK if ck in (car.get("checkpoints") or {})]
+    groups = sorted({g for _ck, g, _r, _s, _l in _carrier_rows(car)})
+
+    # the momentum's shares
+    share: dict[str, dict[str, float]] = {}
+    rise: dict[str, dict[str, float]] = {}
+    for ck in cks:
+        row = car["checkpoints"][ck]
+        total = (row.get("AALL_full_momentum") or {}).get("rise") or 0.0
+        for g, v in (row.get("A_g_per_group") or {}).items():
+            r = float(v.get("rise", 0.0))
+            rise.setdefault(g, {})[ck] = r
+            share.setdefault(g, {})[ck] = (r / total if total else 0.0)
+
+    L = []
+    L.append("### The two decompositions, side by side")
+    L.append("")
+    L.append("| group | the CHORD: counterfactual ratio (θ(1250)→θ(1500), "
+             "mix-weighted, α = 1) | the MOMENTUM: share of the uphill "
+             "effect, step 1000 | step 1250 | step 1500 |")
+    L.append("|---|---|---|---|---|")
+    # order by the momentum's leading group at the last checkpoint
+    def _key(g):
+        return -max((share.get(g, {}).get(ck, 0.0) for ck in cks), default=0.0)
+    for g in sorted(groups, key=_key):
+        cg = cgroups.get(g) or {}
+        frac = cg.get("fraction_of_full")
+        chord_cell = f"{frac:.1%}" if isinstance(frac, (int, float)) else "n/a"
+        cells = []
+        for ck in cks:
+            s = share.get(g, {}).get(ck)
+            cells.append(f"{s:.1%}" if s is not None else "n/a")
+        L.append(f"| `{g}` | {chord_cell} | " + " | ".join(cells) + " |")
+    L.append("")
+    L.append("**They are not the same measurement, and the difference is not "
+             "a contradiction.**")
+    L.append("")
+    L.append("| | the CHORD decomposition (§3.5) | the MOMENTUM decomposition "
+             "(this probe) |")
+    L.append("|---|---|---|")
+    L.append("| the question it answers | *where did the parameters actually "
+             "move?* | *which group's stored momentum points uphill right "
+             "now?* |")
+    L.append("| the displacement | the **full 250-step chord** "
+             "θ(1500) − θ(1250) | **one optimiser step's** momentum term, at "
+             "the real step scale |")
+    L.append("| the base point | step 1250 only | all three checkpoints |")
+    L.append("| the objective | the **mix-weighted** loss | the **fineweb-EVAL** "
+             "loss (the same one E8a/E8b/E8c use) |")
+    L.append("| what the per-group number is | a **counterfactual** — \"how "
+             "much does this group alone account for\"; the rows do **not** "
+             "sum to 100% and must never be read as a partition | a "
+             "**partition** — the group displacements are disjoint coordinate "
+             "sets, so the rows sum to the total up to a measured curvature "
+             "gap |")
+    L.append("")
+    # the leaders
+    lead_mom = None
+    for g in groups:
+        if all(share.get(g, {}).get(ck, 0.0) ==
+               max(share.get(gg, {}).get(ck, 0.0) for gg in groups)
+               for ck in cks):
+            lead_mom = g
+            break
+    chord_lead = max(cgroups.items(),
+                     key=lambda kv: (kv[1].get("fraction_of_full")
+                                     if isinstance(kv[1].get("fraction_of_full"),
+                                                   (int, float)) else -9e9),
+                     default=(None, {}))[0]
+    L.append("**The reading.** The chord says the parameters' *movement* is "
+             "dominated by "
+             + (f"`{chord_lead}`" if chord_lead else "one group")
+             + "; the momentum says the optimiser's *uphill component* is led "
+             + (f"by **`{lead_mom}`**" if lead_mom else "by no single group")
+             + ".")
+    L.append("")
+    L.append("That is coherent, not contradictory: a group's parameters can "
+             "carry most of the **beneficial, gradient-driven** movement "
+             "while a different group's **momentum** carries the part that "
+             "points uphill. The divergence is a property of the "
+             "**momentum-versus-gradient direction gap**, so the "
+             "decomposition that speaks to it is the momentum one.")
+    L.append("")
+    L.append("**What this does NOT establish.** It does not show that the "
+             "retention group's momentum is uphill *because* of the "
+             "retention write/decay gate imbalance (§3.4), nor that the MLP "
+             "is innocent. It says the two decompositions answer different "
+             "questions, and that **the momentum decomposition is the "
+             "relevant one for the divergence.**")
+    return "\n".join(L)
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true",
@@ -915,6 +1259,17 @@ def main(argv: list[str]) -> int:
     new = splice(new, "<!-- NEXTSTEP-VERDICT:BEGIN -->",
                  "<!-- NEXTSTEP-VERDICT:END -->",
                  render_nextstep_verdict(nxt))
+    # the CARRIER - which group's momentum carries the trajectory (§3.7)
+    car = load(CARRIER, required=False)
+    new = splice(new, "<!-- CARRIER-TABLE:BEGIN -->",
+                 "<!-- CARRIER-TABLE:END -->",
+                 render_carrier_table(car))
+    new = splice(new, "<!-- CARRIER-VERDICT:BEGIN -->",
+                 "<!-- CARRIER-VERDICT:END -->",
+                 render_carrier_verdict(car))
+    new = splice(new, "<!-- CARRIER-PROSE:BEGIN -->",
+                 "<!-- CARRIER-PROSE:END -->",
+                 render_carrier_prose(d, car))
 
     if args.check:
         if new == text:

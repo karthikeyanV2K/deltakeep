@@ -473,6 +473,86 @@ def check_nextstep_claims() -> tuple[bool, str]:
     return _summary(rc, out)
 
 
+def check_carrier_artifact() -> tuple[bool, str]:
+    """The carrier artefact must be COMPLETE and GATED at every checkpoint.
+
+    The carrier probe answers the last open structural question: which
+    parameter group's stored momentum carries the trajectory uphill? It is
+    only believable if:
+
+      * it was produced by THIS version of the probe (the artefact records
+        the probe's sha256);
+      * all four gates passed at ALL THREE checkpoints - G1 (the total
+        momentum reproduces the other probe's E8b), G2 (the real step
+        reproduces the other probe's E8a - the same CROSS-ARTEFACT gate
+        that caught Defect 8), G3 (the decomposition is complete), G4 (the
+        weight-decay-only baseline is still); and
+      * the per-group decomposition has every group present.
+
+    A failed gate here voids the whole decomposition, exactly as it does
+    in the renderer.
+    """
+    p = ROOT / "runs" / "dk_carrier.json"
+    if not p.exists():
+        return False, "runs/dk_carrier.json is missing (the probe has not run)"
+    j = json.loads(p.read_text(encoding="utf-8"))
+
+    want = j.get("probe_sha256")
+    if not want:
+        return False, "the artefact does not record the probe's sha256"
+    probe = ROOT / "runs" / "_diag_dk_carrier.py"
+    if not probe.exists():
+        return False, "runs/_diag_dk_carrier.py is missing"
+    h = hashlib.sha256()
+    with probe.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest() != want:
+        return False, (f"the artefact was produced by a DIFFERENT version of "
+                       f"the probe (artefact {want[:12]}, on disk "
+                       f"{h.hexdigest()[:12]}) - re-run the probe")
+
+    want_ck = {"step_1000.pt", "step_1250.pt", "step_1500.pt"}
+    cks = j.get("checkpoints") or {}
+    if set(cks) != want_ck:
+        return False, (f"the artefact has {sorted(cks)}, expected "
+                       f"{sorted(want_ck)}")
+    # the groups with MEMBERS - a group with zero parameters has no arm,
+    # so it is not a missing arm
+    n_groups = len([g for g, n in (j.get("groups") or {}).items() if n])
+    for ck, row in cks.items():
+        gates = row.get("gates") or {}
+        for name in ("G1", "G2", "G3", "G4"):
+            g = gates.get(name) or {}
+            if not g.get("checked"):
+                return False, f"{name} was not run at {ck}"
+            if not g.get("passed"):
+                return False, (f"{name} FAILED at {ck} (|diff| "
+                               f"{g.get('abs_diff', g.get('move', 0.0)):.6f}) - "
+                               f"no partition may be claimed")
+        pg = row.get("A_g_per_group") or {}
+        if len(pg) != n_groups:
+            return False, (f"{ck} has {len(pg)} groups, expected {n_groups}")
+        if not (row.get("AALL_full_momentum") or {}).get("rise"):
+            return False, f"{ck} has no total momentum rise"
+        if not (row.get("AGRAD_full_step") or {}).get("delta"):
+            return False, f"{ck} has no AGRAD arm"
+    return True, (f"all four gates passed at three checkpoints, "
+                  f"{n_groups} groups, produced by THIS version of the probe")
+
+
+def check_carrier_claims() -> tuple[bool, str]:
+    """A SECOND, independent reading of the carrier numbers.
+
+    The renderer proves the document matches the artefact. This proves the
+    artefact's numbers are in the document, read again with different code,
+    and re-derives the verdict with its own implementation of the
+    registered rules.
+    """
+    rc, out = run([sys.executable, "runs/_verify_carrier_claims.py"])
+    return _summary(rc, out)
+
+
 def check_git_clean() -> tuple[bool, str]:
     rc, out = run(["git", "status", "--porcelain"])
     if rc != 0:
@@ -522,6 +602,10 @@ def build_checks(deep: bool, git: bool) -> list[Check]:
               func=check_nextstep_artifact),
         Check("every next-step number is in the document",
               func=check_nextstep_claims),
+        Check("the carrier artefact is complete and gated",
+              func=check_carrier_artifact),
+        Check("every carrier number is in the document",
+              func=check_carrier_claims),
         Check("no checkpoint or tokenised corpus is tracked",
               func=check_no_weights_tracked),
     ]

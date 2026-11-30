@@ -250,16 +250,30 @@ every measurement defect in place: `docs/PRETRAIN_DIVERGENCE.md`.**
 | The retention state explodes | **REFUTED** | max ‖S‖ **19.5** against the bound of 200; the growth is caused by *training*, not by the architecture at init |
 | **A flat direction** | **REFUTED** | the drift direction raises the loss **several times more** than **random directions of the same length**; the surface along it is **curved** |
 | The gradient is noise-dominated | **REFUTED** | mean pairwise cosine **+0.53 → +0.60**, signal fraction **0.76 → 0.80** |
+| The probe's batches were **replayed** (already trained on) | **REFUTED** | every gradient batch the probe family used was **fresh**; the trainer's exact data window was reconstructed from the published shards |
+| **The data policy itself** (the batches the trainer consumed) | **REFUTED** | the trainer's **exact** next step, replayed with the checkpoint's own optimiser state, is **downhill at every checkpoint** (−0.0394 / −0.0477 / −0.0688) — the same as a fixed comparison batch. See **F5** |
 
 ### F3. What is still open — **OPEN**
 
-1. the **MLP's parameter drift** creating a curved valley (the MLP is the
-   single largest carrier of the rise);
-2. the **retention write/decay gate imbalance** — the decay gate closes
+**Ten** hypotheses are now ruled out **by measurement** (F2, plus the data
+policy in F5). What is left:
+
+1. the **retention write/decay gate imbalance** — the decay gate closes
    while the write gate opens, so the state accumulates mass the read no
-   longer uses;
-3. the **momentum-versus-gradient direction gap** — the optimiser's update
-   follows the drift while its current gradient is orthogonal to it.
+   longer uses. This is now the leading candidate, because **F6** shows
+   the `retention` group is what carries the optimiser's uphill momentum
+   at every checkpoint (43.1% / 48.4% / 60.6% of the total, and growing);
+2. the **MLP's parameter drift** creating a curved valley (the MLP is the
+   single largest carrier of the parameters' *movement* — 96.5% — but it
+   carries only 15.9–26.4% of the momentum's *uphill* effect, so it is no
+   longer the leading candidate);
+3. whether the momentum-versus-gradient direction gap — now established
+   as the **coupling** that turns a locally-good step into a globally-rising
+   trajectory — is itself caused by (1) or by (2).
+
+**The honest one-liner:** the data is innocent, the optimiser's momentum is
+the carrier, and the **retention** group leads it — but *why* that
+momentum points uphill is still open.
 
 ### F4. The method lesson — **PROVEN, and it is the transferable part**
 
@@ -382,3 +396,81 @@ turns a locally-good step into a globally-rising trajectory.
 **Verdict, computed from the artefact by `runs/_render_drift2_table.py`
 against rules registered before the arms ran — not a judgement typed into
 the text.**
+
+### F6. Which group's momentum carries the trajectory? — **PROVEN (the decomposition), the mechanism still OPEN**
+
+The question was preregistered in `docs/PRETRAIN_DIVERGENCE.md` §3.7 and
+the four gates were registered **before the arms ran**. 0 GPU-hours.
+
+| gate | what it required | result |
+|---|---|---|
+| **G1** | the total momentum effect reproduces the other probe's E8b | **PASS** — \|diff\| ≤ 9e-6 at all three checkpoints |
+| **G2** | the real step reproduces the other probe's E8a (the cross-artefact gate) | **PASS** — \|diff\| **0.000000** at all three checkpoints |
+| **G3** | the group rises sum to the total | **PASS** — gap 0.0032 / 0.0019 / 0.0015 |
+| **G4** | the weight-decay-only baseline is still | **PASS** — moves < 1e-5 |
+
+The group decomposition of the momentum's **uphill** effect, as a share of
+the total:
+
+| checkpoint | `retention` | `mlp` | `attn` | `embed` (tied) | `norms` |
+|---|---|---|---|---|---|
+| step 1000 | **43.1%** | 20.8% | 5.6% | 7.6% | 0.1% |
+| step 1250 | **48.4%** | 26.4% | 10.6% | 5.5% | 0.2% |
+| step 1500 | **60.6%** | 15.9% | 8.5% | 6.4% | 0.2% |
+
+And the same decomposition as the **raw rise** in the held-out fineweb loss
+(the change caused by that group's stored momentum alone, at the real step
+scale; positive means the momentum points **uphill**):
+
+| checkpoint | group | parameters | the group's momentum rise | share of the total |
+|---|---|---|---|---|
+| step 1000 | `embed(tied head)` | 1 | +0.001073 | 7.6% |
+| step 1000 | `retention` **←leader** | 63 | +0.006106 | 43.1% |
+| step 1000 | `attn` | 20 | +0.000793 | 5.6% |
+| step 1000 | `mlp` | 24 | +0.002946 | 20.8% |
+| step 1000 | `norms` | 13 | +0.000021 | 0.1% |
+| step 1000 | **the TOTAL** | — | **+0.014155** | 100.0% |
+| step 1250 | `embed(tied head)` | 1 | +0.001191 | 5.5% |
+| step 1250 | `retention` **←leader** | 63 | +0.010513 | 48.4% |
+| step 1250 | `attn` | 20 | +0.002311 | 10.6% |
+| step 1250 | `mlp` | 24 | +0.005747 | 26.4% |
+| step 1250 | `norms` | 13 | +0.000037 | 0.2% |
+| step 1250 | **the TOTAL** | — | **+0.021737** | 100.0% |
+| step 1500 | `embed(tied head)` | 1 | +0.001146 | 6.4% |
+| step 1500 | `retention` **←leader** | 63 | +0.010900 | 60.6% |
+| step 1500 | `attn` | 20 | +0.001522 | 8.5% |
+| step 1500 | `mlp` | 24 | +0.002861 | 15.9% |
+| step 1500 | `norms` | 13 | +0.000040 | 0.2% |
+| step 1500 | **the TOTAL** | — | **+0.017999** | 100.0% |
+
+**The classification is `DIFFUSE`** — no single group reaches the
+registered 60% share at *every* checkpoint — with **`retention` leading at
+every checkpoint**, and its absolute contribution **growing**
+(+0.006106 → +0.010513 → +0.010900).
+
+> **AMENDMENT C1 (DISCLOSED).** The registered condition did not say **at
+> which checkpoints** the 60% threshold must be met. The arms had already
+> run when that was noticed. The **stricter** reading (the threshold must
+> be met at every checkpoint, consistent with Case A's wording and the V6
+> gate) is the one used. **The ambiguity does not change the practical
+> conclusion:** under either reading the **leading group is the same one**,
+> because it leads at every checkpoint.
+
+**The two decompositions disagree, and that is a finding.** §3.5's chord
+decomposition says the parameters' *movement* is dominated by `mlp`
+(96.5%); this probe says the optimiser's *uphill component* is led by
+`retention`. They are **not the same measurement** — different
+displacement (the full 250-step chord vs one step's momentum), different
+base point (step 1250 vs all three), different objective (mix-weighted vs
+fineweb-EVAL), and different semantics (a counterfactual that does **not**
+sum to 100% vs a partition of disjoint coordinate sets). They are
+therefore **complementary, not contradictory**: a group can carry most of
+the beneficial, gradient-driven movement while a different group's
+*momentum* carries the part that points uphill. The full comparison is
+rendered in `docs/PRETRAIN_DIVERGENCE.md` §3.7.
+
+**What this does NOT establish.** It does not show that the retention
+group's momentum is uphill *because* of the retention write/decay gate
+imbalance (§3.4), nor that the MLP is innocent. It says the **carrier of
+the uphill momentum is the retention group** and the mechanism is narrowed
+— not that the mechanism is known.

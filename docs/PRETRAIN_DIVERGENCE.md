@@ -1135,7 +1135,6 @@ distinguishes between the four *outcomes*, and the interpretation table
 above was fixed before the arms ran.
 
 ### DEFECT 8 and DEFECT 9 — the next-step probe's FIRST run failed its own gate
-
 **This is the most instructive failure in the project, because it was caught
 by a control rather than by an argument, and because the defect was in the
 measurement rather than in the model.**
@@ -1244,6 +1243,185 @@ it. The cheap test — **one arm, one checkpoint, about a minute** — is
 The artefact of the failed run is **preserved**, not deleted:
 `runs/dk_nextstep_v1_defect8.json` (with its STATUS and DEFECT block) and
 `runs/_nextstep_v1_defect8.log`.
+
+---
+
+## 3.7 Which group's momentum carries the trajectory? (REGISTERED 2026-11-30)
+
+### The question, and why it is the next one
+
+Case A settled the *data*. §3.5 settled the *geometry*. What is left is the
+**carrier**.
+
+The chain of measurements so far:
+
+| what | measurement | conclusion |
+|---|---|---|
+| the fresh gradient | E8c, E8a | points **downhill** |
+| the stored momentum | E8b | points **uphill** (+0.014 / +0.022 / +0.018 nats) |
+| the optimiser's own update | E7 | points **along the drift** (cosine +0.55 → +0.78) while the current gradient is **orthogonal** to it (cosine ≈ +0.003) |
+| the next-step probe | V4 | **wiping** the momentum makes the step **more downhill** at 3/3 checkpoints |
+| the loss surface along the drift | §3.5 | **curved**, not flat (quadratic R² 0.9956 vs linear 0.6525) |
+
+So the momentum is the thing that carries the trajectory, and it carries it
+**uphill**. §3.5 also measured a parameter-space decomposition of the
+**drift chord** (the MLP 96.5%, the tied embed/head 84.7%). But the chord is
+not what moves the model — the **momentum update** is. The carrier question
+has therefore never actually been asked.
+
+### The design
+
+At each of the three checkpoints, read the checkpoint's **own** stored
+optimiser state (`m`, `v`), form the bias-corrected update
+`upd = −m̂/(√v̂+ε)`, and form the displacement one optimiser step would make:
+`δ = lr·upd + (−lr·wd·p)`.
+
+| arm | the displacement | what it isolates |
+|---|---|---|
+| **A0** | the **weight-decay term only**, no momentum anywhere | the baseline |
+| **AALL** | the **full** momentum-only displacement (all six groups) | the total momentum effect |
+| **A_g** | only **group g's** momentum, plus the weight decay everywhere | group g's momentum effect |
+| **AGRAD** | the full real optimiser step (fresh gradient + momentum) | the comparability check against E8a |
+
+The six groups are the ones §3.5 already uses: `embed(tied head)`,
+`retention`, `attn`, `mlp`, `norms`, `other`.
+
+**The group displacements are disjoint coordinate sets**, so the total
+displacement is *exactly* the sum of the six group displacements in
+parameter space. The only reason the losses do not add up is the **curvature**
+of the surface — which makes the completeness check (G3) a **measurement of
+the curvature at the real step scale**, not a nuisance.
+
+**Measurements** (all on `fineweb-EVAL`, the same objective E8a/E8b/E8c use):
+
+- `total_momentum_rise` = loss(AALL) − loss(A0)
+- `group_g_rise` = loss(A_g) − loss(A0)
+- `share_g` = `group_g_rise` / `total_momentum_rise`
+
+### The gates
+
+| gate | what it requires | what it protects against |
+|---|---|---|
+| **G1** | AALL's rise reproduces E8b's recorded `real_step_rise` to within **0.005** nats | this probe computing a different quantity from the one E8b measured |
+| **G2** | AGRAD reproduces E8a's recorded delta to within **0.01** nats | the same **cross-artefact** gate that caught Defect 8 — if this probe cannot reproduce the other probe's arm, nothing it says may be believed |
+| **G3** | Σ_g `group_g_rise` equals `total_momentum_rise` to within **0.005** nats | the decomposition being **incomplete** because the surface is curved. **If it fails, no partition is claimed** |
+| **G4** | A0 moves the loss by less than **0.001** nats | the baseline being wrong — weight decay alone must be negligible |
+
+### The interpretation, REGISTERED BEFORE THE ARMS RAN
+
+| if | then | what it means |
+|---|---|---|
+| **CARRIER** | some group has `share_g ≥ 0.60` **and** `group_g_rise > 0` **and** G3 passes | that group **is the carrier** of the uphill momentum, and is named |
+| **DIFFUSE** | G3 passes but no group reaches 0.60 | the momentum's uphill effect is **spread across groups**; there is **no single carrier**, and the mechanism is systemic |
+| **INCOMPLETE** | G3 fails | **no partition is claimed.** The per-group numbers are reported as measurements, and the size of the discrepancy is reported as a **curvature measurement at the real step scale** |
+| **INVERTED** | the largest single group's momentum is downhill or neutral | the uphill effect is **not attributable to any group** by this decomposition; report and stop |
+
+**Cost: 0 GPU-hours.** Each arm is one forward pass over 1,024 held-out
+tokens, so the whole probe costs minutes of laptop CPU.
+
+### What this probe does NOT establish
+
+Even a clean `CARRIER` verdict says **which parameters' momentum is carrying
+the trajectory uphill** — not *why the loss rises*. The retention
+write/decay gate imbalance (§3.4) could still be the functional cause by a
+route this decomposition does not see. The honest claim is: **the carrier is
+identified and the mechanism is narrowed**, not that the mechanism is known.
+
+### AMENDMENT C1 (2026-11-30, **DISCLOSED**) — the rule was ambiguous about *which checkpoints*
+
+The registered `CARRIER` condition says *"some group has `share_g ≥ 0.60`
+and `group_g_rise > 0` and G3 passes"*. It does not say **at which
+checkpoints** the share must be reached, and that matters: one group reaches
+60% at the last checkpoint and not at the first two.
+
+**The arms had already run when this was noticed.** That is disclosed here
+rather than hidden, because the choice of reading can change the *label* of
+the verdict, and the point of a preregistration is that the choice is not
+made after seeing the data.
+
+**The reading used is the stricter one:** the threshold must be met **at
+every checkpoint**. That is the reading consistent with the rest of this
+record — Case A's condition says "at every checkpoint" explicitly, the V6
+gate must pass at all three, and the front door requires the next-step
+artefact to be gated at all three.
+
+**The ambiguity does not change the practical conclusion.** Under either
+reading the **leading group is the same one**, because it leads at every
+checkpoint; only the label changes (`DIFFUSE` under the strict reading,
+`CARRIER` under the lenient one). The per-checkpoint shares are printed in
+full below so that a reader can apply the other reading themselves.
+
+### The result
+
+<!-- CARRIER-TABLE:BEGIN -->
+| checkpoint | group | parameters | the group's momentum rise | share of the total |
+|---|---|---|---|---|
+| step 1000 | `embed(tied head)` | 1 | +0.001073 | 7.6% |
+| step 1000 | `retention` **←leader** | 63 | +0.006106 | 43.1% |
+| step 1000 | `attn` | 20 | +0.000793 | 5.6% |
+| step 1000 | `mlp` | 24 | +0.002946 | 20.8% |
+| step 1000 | `norms` | 13 | +0.000021 | 0.1% |
+| step 1250 | `embed(tied head)` | 1 | +0.001191 | 5.5% |
+| step 1250 | `retention` **←leader** | 63 | +0.010513 | 48.4% |
+| step 1250 | `attn` | 20 | +0.002311 | 10.6% |
+| step 1250 | `mlp` | 24 | +0.005747 | 26.4% |
+| step 1250 | `norms` | 13 | +0.000037 | 0.2% |
+| step 1500 | `embed(tied head)` | 1 | +0.001146 | 6.4% |
+| step 1500 | `retention` **←leader** | 63 | +0.010900 | 60.6% |
+| step 1500 | `attn` | 20 | +0.001522 | 8.5% |
+| step 1500 | `mlp` | 24 | +0.002861 | 15.9% |
+| step 1500 | `norms` | 13 | +0.000040 | 0.2% |
+
+| checkpoint | the TOTAL momentum rise | the sum of the group rises | the completeness gap |
+|---|---|---|---|
+| step 1000 | +0.014155 | +0.010940 | −0.003216 |
+| step 1250 | +0.021737 | +0.019799 | −0.001938 |
+| step 1500 | +0.017999 | +0.016470 | −0.001529 |
+
+*The rises are the change in the held-out fineweb loss caused by that group's stored momentum alone, at the real step scale. Positive means the momentum points UPHILL. The group displacements are disjoint coordinate sets, so the total displacement is exactly their sum in parameter space — the gap is therefore a measurement of the surface's CURVATURE at the real step scale.*
+<!-- CARRIER-TABLE:END -->
+
+<!-- CARRIER-VERDICT:BEGIN -->
+**DIFFUSE — no single group reaches the registered 60% share at every checkpoint.**
+
+| checkpoint | `attn` | `embed(tied head)` | `mlp` | `norms` | `retention` | the leader |
+|---|---|---|---|---|---|---|
+| step 1000 | 5.6% | 7.6% | 20.8% | 0.1% | 43.1% | `retention` |
+| step 1250 | 10.6% | 5.5% | 26.4% | 0.2% | 48.4% | `retention` |
+| step 1500 | 8.5% | 6.4% | 15.9% | 0.2% | 60.6% | `retention` |
+
+**retention** leads at every checkpoint (43.1%, 48.4%, 60.6%), and its absolute contribution GROWS (+0.006106, +0.010513, +0.010900) while the total also grows (+0.014155, +0.021737, +0.017999). It is the leading candidate, and the registered threshold was not met at every checkpoint. The effect is **spread across groups**: the largest contributor does not reach the registered share everywhere, so the momentum's uphill effect is **not attributable to one group**.
+
+*The classification is `DIFFUSE`, computed from the artefact by `runs/_render_drift2_table.py` against rules registered before the arms ran; it is not a judgement typed into the text. The registered share is 60% and the reading used is the stricter one (the threshold must be met at every checkpoint), which is disclosed in the amendment below.*
+<!-- CARRIER-VERDICT:END -->
+
+<!-- CARRIER-PROSE:BEGIN -->
+### The two decompositions, side by side
+
+| group | the CHORD: counterfactual ratio (θ(1250)→θ(1500), mix-weighted, α = 1) | the MOMENTUM: share of the uphill effect, step 1000 | step 1250 | step 1500 |
+|---|---|---|---|---|
+| `retention` | 65.1% | 43.1% | 48.4% | 60.6% |
+| `mlp` | 96.5% | 20.8% | 26.4% | 15.9% |
+| `attn` | 18.8% | 5.6% | 10.6% | 8.5% |
+| `embed(tied head)` | 84.7% | 7.6% | 5.5% | 6.4% |
+| `norms` | 1.5% | 0.1% | 0.2% | 0.2% |
+
+**They are not the same measurement, and the difference is not a contradiction.**
+
+| | the CHORD decomposition (§3.5) | the MOMENTUM decomposition (this probe) |
+|---|---|---|
+| the question it answers | *where did the parameters actually move?* | *which group's stored momentum points uphill right now?* |
+| the displacement | the **full 250-step chord** θ(1500) − θ(1250) | **one optimiser step's** momentum term, at the real step scale |
+| the base point | step 1250 only | all three checkpoints |
+| the objective | the **mix-weighted** loss | the **fineweb-EVAL** loss (the same one E8a/E8b/E8c use) |
+| what the per-group number is | a **counterfactual** — "how much does this group alone account for"; the rows do **not** sum to 100% and must never be read as a partition | a **partition** — the group displacements are disjoint coordinate sets, so the rows sum to the total up to a measured curvature gap |
+
+**The reading.** The chord says the parameters' *movement* is dominated by `mlp`; the momentum says the optimiser's *uphill component* is led by **`retention`**.
+
+That is coherent, not contradictory: a group's parameters can carry most of the **beneficial, gradient-driven** movement while a different group's **momentum** carries the part that points uphill. The divergence is a property of the **momentum-versus-gradient direction gap**, so the decomposition that speaks to it is the momentum one.
+
+**What this does NOT establish.** It does not show that the retention group's momentum is uphill *because* of the retention write/decay gate imbalance (§3.4), nor that the MLP is innocent. It says the two decompositions answer different questions, and that **the momentum decomposition is the relevant one for the divergence.**
+<!-- CARRIER-PROSE:END -->
 
 ---
 
