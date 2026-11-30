@@ -3,7 +3,7 @@
   "priority": "Win32 BELOW_NORMAL_PRIORITY_CLASS",
   "quick": false,
   "probe": "_diag_dk_drift2.py",
-  "probe_sha256": "cd74b05053556f81bbf524a9ba702a85901d3172f615c1e12078db83e67e0b97",
+  "probe_sha256": "2c310109448d2186b0fbb6de8c600c93a46d9a171e48d0387efb9ff12bc0deb6",
   "unique_parameters": 121,
   "state_dict_keys": 129,
   "tied_head": true,
@@ -698,9 +698,9 @@
       "e8b_momentum_only_mix_weighted": 0.005983531659705221,
       "e8c_fresh_gradient_only": {
         "before": 7.525321006774902,
-        "after": 7.47675895690918,
-        "delta": -0.048562049865722656,
-        "step_norm": 0.02915499577962552
+        "after": 7.475436210632324,
+        "delta": -0.049884796142578125,
+        "step_norm": 0.031623190430926144
       }
     },
     "step_1250.pt": {
@@ -716,9 +716,9 @@
       "e8b_momentum_only_mix_weighted": 0.04575460993112124,
       "e8c_fresh_gradient_only": {
         "before": 7.8721232414245605,
-        "after": 7.807565689086914,
-        "delta": -0.06455755233764648,
-        "step_norm": 0.0300610076155158
+        "after": 7.8053507804870605,
+        "delta": -0.0667724609375,
+        "step_norm": 0.032384454078941416
       }
     },
     "step_1500.pt": {
@@ -734,9 +734,9 @@
       "e8b_momentum_only_mix_weighted": 0.021544959571320632,
       "e8c_fresh_gradient_only": {
         "before": 8.228738784790039,
-        "after": 8.159878730773926,
-        "delta": -0.06886005401611328,
-        "step_norm": 0.03211593823704741
+        "after": 8.157520294189453,
+        "delta": -0.07121849060058594,
+        "step_norm": 0.03463802710371831
       }
     }
   }

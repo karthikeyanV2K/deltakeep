@@ -275,6 +275,21 @@ def render_measurement(d: dict, nxt: dict | None) -> str:
         L.append("**The trainer's exact next step** "
                  "(`runs/_diag_dk_nextstep.py`).")
         L.append("")
+        # THE SAME FAIL-SAFE GUARD as in `render_nextstep_verdict`: a run
+        # whose cross-artefact gate failed contributes NO numbers to this
+        # table.
+        _failed = [ck for ck in CK
+                   if ck in (nxt.get("checkpoints") or {})
+                   and not (((nxt.get("checkpoints") or {}).get(ck) or {})
+                            .get("v6_cross_artefact_gate") or {}).get("passed")]
+        if _failed:
+            L.append("> **This run's numbers are NOT shown here.** Its "
+                     "cross-artefact gate (V6) FAILED at "
+                     f"{len(_failed)} checkpoint(s), which means the probe's "
+                     "optimiser-state handling is wrong and nothing it says "
+                     "may be believed — including the arm under test. See "
+                     "`docs/PRETRAIN_DIVERGENCE.md` §3.6.")
+            L.append("")
         # V1a: the structural order check (two independent reconstructions).
         v1a = nxt.get("v1a_order_structural") or {}
         if v1a.get("checked"):
@@ -317,6 +332,13 @@ def render_measurement(d: dict, nxt: dict | None) -> str:
         for ck in CK:
             row = nxt["checkpoints"].get(ck)
             if not row:
+                continue
+            # THE SAME FAIL-SAFE GUARD: a checkpoint whose cross-artefact
+            # gate failed contributes NO arm numbers to this table.
+            v6_here = row.get("v6_cross_artefact_gate") or {}
+            if not v6_here.get("passed"):
+                L.append(f"| {SHORT[ck]} | *(numbers withheld — V6 FAILED)* "
+                         f"| — | — |")
                 continue
             for key, label in arms:
                 a = row.get(key, {})
@@ -415,6 +437,38 @@ def render_nextstep_verdict(nxt: dict | None) -> str:
         return ("*The next-step artefact has no arm results yet; this "
                 "region is filled in from `runs/dk_nextstep.json` when they "
                 "land.*")
+
+    # ---- THE RENDERER MUST NOT PRINT A FAILED RUN'S NUMBERS ----
+    # If the cross-artefact gate failed, the probe's optimiser-state
+    # handling is wrong and NOTHING it says may be believed - including
+    # the numbers in the table above. So this region reports the FAILURE
+    # and quotes no arm at all. (The first full run failed this way; the
+    # artefact of that run is preserved as
+    # `runs/dk_nextstep_v1_defect8.json`.)
+    failed = [ck for ck in good
+              if not (((nxt.get("checkpoints") or {}).get(ck) or {})
+                      .get("v6_cross_artefact_gate") or {}).get("passed")]
+    if failed:
+        L = ["**THE CROSS-ARTEFACT GATE FAILED — this run's numbers are "
+             "NOT quoted here.**", ""]
+        L.append("The next-step probe's V6 gate requires its comparison arm "
+                 "to reproduce the other probe's census arm. It failed at "
+                 f"{len(failed)} of {len(good)} checkpoints, which means this "
+                 "probe's optimiser-state handling is wrong and **nothing it "
+                 "says may be believed** — including the arm under test.")
+        L.append("")
+        L.append("| checkpoint | V6 |")
+        L.append("|---|---|")
+        for ck in failed:
+            v6 = ((nxt.get("checkpoints") or {}).get(ck) or {}
+                  ).get("v6_cross_artefact_gate") or {}
+            L.append(f"| {SHORT[ck]} | **FAIL** (|difference| "
+                     f"{v6.get('abs_diff', 0.0):.6f}, tolerance "
+                     f"{v6.get('tolerance', 0.01)}) |")
+        L.append("")
+        L.append("The cause, the fix, and the preserved artefact are written "
+                 "up in `docs/PRETRAIN_DIVERGENCE.md` §3.6.")
+        return "\n".join(L)
 
     # ---- the REGISTERED classification ----
     if all(abs(v2[ck]) <= NEUTRAL_EPS for ck in good):

@@ -96,6 +96,19 @@ def check_selftest() -> tuple[bool, str]:
     return _summary(rc, out)
 
 
+def check_renderer_selftest() -> tuple[bool, str]:
+    """The renderer's fail-safe guards must be able to FAIL.
+
+    The next-step probe's FIRST run failed its cross-artefact gate at all
+    three checkpoints. The renderer has two guards that must then refuse
+    to print that run's arm numbers. A guard that has never been seen to
+    fail is unchecked - so this feeds the renderer the PRESERVED failed
+    artefact and asserts that none of its numbers can be read as a result.
+    """
+    rc, out = run([sys.executable, "runs/_render_drift2_selftest.py"])
+    return _summary(rc, out)
+
+
 def check_doc_matches_artefact() -> tuple[bool, str]:
     rc, out = run([sys.executable, "runs/_render_drift2_table.py", "--check"])
     ok = rc == 0 and "OK:" in out
@@ -487,6 +500,8 @@ def build_checks(deep: bool, git: bool) -> list[Check]:
               func=check_paramspace),
         Check("the corrected probe's own self-test",
               func=check_selftest),
+        Check("the renderer's fail-safe guards can FAIL",
+              func=check_renderer_selftest),
         Check("the write-up matches its artefact",
               func=check_doc_matches_artefact),
         Check("every quoted number is in the artefact",
