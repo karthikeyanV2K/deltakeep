@@ -1,4 +1,4 @@
-# SECURITY.md — a live credential was committed to this repository
+﻿# SECURITY.md — a live credential was committed to this repository
 
 **Date discovered:** 2026-11-29
 **Severity at the time of discovery:** high
@@ -199,9 +199,9 @@ be automated; issuance could not.
 | account | real username | token file | action |
 |---|---|---|---|
 | owner | `karthikeyanv2k` | `~/.kaggle/access_token` | delete the old token at <https://www.kaggle.com/settings/account>, generate a new one, install it, then delete the old one |
-| family | `vvkarthikeyan` | `~/.kaggle/access_token.acc1` | the **account's owner** deletes it at their own settings page |
-| family | `dharnikavijayakumar` | `~/.kaggle/access_token.acc3` | the **account's owner** deletes it at their own settings page |
-| family | `vijayakumar45643` | `~/.kaggle/access_token.acc4` | the **account's owner** deletes it at their own settings page |
+| family | `family-acc1` | `~/.kaggle/access_token.acc1` | the **account's owner** deletes it at their own settings page |
+| family | `family-acc3` | `~/.kaggle/access_token.acc3` | the **account's owner** deletes it at their own settings page |
+| family | `family-acc4` | `~/.kaggle/access_token.acc4` | the **account's owner** deletes it at their own settings page |
 
 (The usernames above are what the **server** says each token belongs to — they
 were measured, not assumed; the placeholder names used elsewhere in this
@@ -346,9 +346,9 @@ Measured afterwards, against the server:
 | token file | account the server says | `datasets/list` | verdict |
 |---|---|---|---|
 | `access_token` | `karthikeyanv2k` | HTTP 200 | **LIVE** |
-| `access_token.acc1` | `vvkarthikeyan` | HTTP 200 | **LIVE** |
-| `access_token.acc3` | `dharnikavijayakumar` | HTTP 200 | **LIVE** |
-| `access_token.acc4` | `vijayakumar45643` | HTTP 200 | **LIVE** |
+| `access_token.acc1` | `family-acc1` | HTTP 200 | **LIVE** |
+| `access_token.acc3` | `family-acc3` | HTTP 200 | **LIVE** |
+| `access_token.acc4` | `family-acc4` | HTTP 200 | **LIVE** |
 
 `POST /api/v1/tokens/revoke` now answers **HTTP 401 "Unauthorized access"**
 from this machine, with either credential. So the fix is a browser, not an
